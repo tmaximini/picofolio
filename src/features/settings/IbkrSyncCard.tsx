@@ -56,7 +56,7 @@ export function IbkrSyncCard({ account }: { account: Account }) {
       )}
       <div className="disclosures">
         <Disclosure
-          label="Setup guide — token, query and the six sections"
+          label="Setup guide — 3 steps (~2 min)"
           open={guideOpen}
           onToggle={setGuideOpen}
           detailsRef={guideRef}
