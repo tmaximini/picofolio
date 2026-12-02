@@ -184,7 +184,7 @@ export function PriceChart({
     series.setData(data as { time: Time; value: number }[]);
     chart.timeScale().fitContent();
     seriesRef.current = series;
-  }, [data, baselinePrice]);
+  }, [data, baselinePrice, height, timeVisible]);
 
   return <div ref={containerRef} className="priceChart" style={{ height }} />;
 }

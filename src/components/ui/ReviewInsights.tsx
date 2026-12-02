@@ -83,12 +83,12 @@ function Column({ title, stats, currency, empty }: { title: string; stats: Label
         stats.map((s) => (
           <div className="insightRow" key={s.label.id}>
             <i style={{ background: s.label.color }} aria-hidden />
-            <span>
+            <div>
               {s.label.name}
               <div className="insightRow__meta num">
                 {s.trades} trade{s.trades === 1 ? "" : "s"} · {pct(s.winRate)} win · avg {formatMoney(s.avgCents, currency, true)}
               </div>
-            </span>
+            </div>
             <span />
             <span className={`insightRow__value num tone-${toneOf(s.netCents)}`}>{formatMoneyDelta(s.netCents, currency)}</span>
           </div>

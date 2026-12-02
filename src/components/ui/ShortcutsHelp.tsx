@@ -38,7 +38,7 @@ const GROUPS: ShortcutGroup[] = [
     title: "Actions",
     rows: [
       { keys: ["r"], label: "Sync (IBKR + prices)" },
-      { keys: ["/"], label: "Focus search / add symbol" },
+      { keys: ["/"], label: "Focus search (Watchlist)" },
       { keys: ["?"], label: "This overlay" },
     ],
   },

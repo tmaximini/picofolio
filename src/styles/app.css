@@ -309,7 +309,7 @@
   position: fixed;
   top: var(--space-5);
   left: var(--space-5);
-  z-index: var(--z-overlay);
+  z-index: var(--z-sticky);
 }
 /* Indent the page header just enough to clear the floating button: button
    edge (inset + 36px) + a gap, minus where the content already starts —

@@ -107,28 +107,22 @@ export function Review() {
     setCurrentId(successor?.t.id ?? null);
   };
 
-  const ordered = orderedLabels(labels);
-  const bindings = [
-    { combo: "j", handler: () => go(1) },
-    { combo: "arrowdown", handler: () => go(1) },
-    { combo: "k", handler: () => go(-1) },
-    { combo: "arrowup", handler: () => go(-1) },
-    // Enter on a focused button keeps its meaning (the hotkey hook has already
-    // cancelled the native activation, so press it here).
-    {
-      combo: "enter",
-      handler: (e: KeyboardEvent) => {
-        const el = e.target as HTMLElement | null;
-        if (el instanceof HTMLButtonElement) el.click();
-        else markAndNext();
-      },
-    },
-    { combo: "cmd+enter", handler: markAndNext },
-    { combo: "ctrl+enter", handler: markAndNext },
-    { combo: "e", handler: () => requestAnimationFrame(() => noteRef.current?.focus()) },
-    { combo: "o", handler: () => current && setOpenTrade(current.t.id) },
-    ...ordered.slice(0, 9).map((l, i) => ({ combo: String(i + 1), handler: () => toggleLabel(l.id) })),
-  ];
+  const ordered = useMemo(() => orderedLabels(labels), [labels]);
+  const bindings = useMemo(
+    () => [
+      { combo: "j", handler: () => go(1) },
+      { combo: "arrowdown", handler: () => go(1) },
+      { combo: "k", handler: () => go(-1) },
+      { combo: "arrowup", handler: () => go(-1) },
+      { combo: "enter", handler: markAndNext },
+      { combo: "cmd+enter", handler: markAndNext },
+      { combo: "ctrl+enter", handler: markAndNext },
+      { combo: "e", handler: () => requestAnimationFrame(() => noteRef.current?.focus()) },
+      { combo: "o", handler: () => current && setOpenTrade(current.t.id) },
+      ...ordered.slice(0, 9).map((l, i) => ({ combo: String(i + 1), handler: () => toggleLabel(l.id) })),
+    ],
+    [ordered, current, go, markAndNext, toggleLabel],
+  );
   useHotkeys(openTrade ? [] : bindings);
 
   return (

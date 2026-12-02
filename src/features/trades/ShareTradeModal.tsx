@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Copy, Download, X } from "lucide-react";
 import { getFontEmbedCSS, toBlob } from "html-to-image";
-import { formatCents, formatDelta, formatPct, toneOf } from "@/lib/money";
+import { formatMoney, formatMoneyDelta, formatPct, toneOf } from "@/lib/money";
 import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
 import { deriveTotals, formatHold, tradeDateKey } from "@/lib/tradeMath";
 import type { Trade } from "@/lib/trades";
@@ -126,7 +126,8 @@ export function ShareTradeModal({ trade, onClose }: ShareTradeModalProps) {
       a.href = url;
       a.download = `${underlying}-${tradeDateKey(trade)}.png`;
       a.click();
-      URL.revokeObjectURL(url);
+      // Defer revoke so Safari finishes consuming the blob URL for the download.
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       pushToast({ kind: "success", title: "PNG downloaded", duration: 2500 });
     } catch {
       pushToast({ kind: "error", title: "Export failed" });
@@ -190,7 +191,9 @@ export function ShareTradeModal({ trade, onClose }: ShareTradeModalProps) {
 
                   <div className={`shareCard__headline shareCard__headline--${tone}`}>
                     {!pctOnly && (
-                      <span className="shareCard__pl">{formatDelta(tot.returnCents)}</span>
+                      <span className="shareCard__pl">
+                        {formatMoneyDelta(tot.returnCents, trade.currency ?? "USD")}
+                      </span>
                     )}
                     {tot.returnPct != null && (
                       <span
@@ -206,8 +209,14 @@ export function ShareTradeModal({ trade, onClose }: ShareTradeModalProps) {
                   <ShareCardChart trade={trade} />
 
                   <div className="shareCard__stats">
-                    <ShareStat label="Entry" value={formatCents(tot.avgEntryCents ?? 0)} />
-                    <ShareStat label="Exit" value={formatCents(tot.avgExitCents ?? 0)} />
+                    <ShareStat
+                      label="Entry"
+                      value={formatMoney(tot.avgEntryCents ?? 0, trade.currency ?? "USD")}
+                    />
+                    <ShareStat
+                      label="Exit"
+                      value={formatMoney(tot.avgExitCents ?? 0, trade.currency ?? "USD")}
+                    />
                     {!pctOnly && (
                       <ShareStat label="Qty" value={qty.toLocaleString("en-US")} />
                     )}

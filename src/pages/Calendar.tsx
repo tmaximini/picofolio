@@ -106,8 +106,9 @@ export function Calendar() {
 
   const yearOptions = useMemo(() => {
     const now = new Date().getFullYear();
-    return [now - 2, now - 1, now, now + 1];
-  }, []);
+    const set = new Set([now - 2, now - 1, now, now + 1, year]);
+    return [...set].sort((a, b) => a - b);
+  }, [year]);
 
   return (
     <>
@@ -128,6 +129,7 @@ export function Calendar() {
         <div className="calendarHead__monthSelectors">
           <select
             className="calendarHead__select"
+            aria-label="Month"
             value={monthIdx}
             onChange={(e) => setMonth(parseInt(e.target.value, 10))}
           >
@@ -137,6 +139,7 @@ export function Calendar() {
           </select>
           <select
             className="calendarHead__select"
+            aria-label="Year"
             value={year}
             onChange={(e) => setYear(parseInt(e.target.value, 10))}
           >
@@ -412,7 +415,19 @@ function DayCell({
   return (
     <div
       className={classes}
+      role={clickable ? "button" : undefined}
+      tabIndex={clickable ? 0 : undefined}
       onClick={clickable ? () => onClick(dateKey) : undefined}
+      onKeyDown={
+        clickable
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick(dateKey);
+              }
+            }
+          : undefined
+      }
       style={clickable && !summary ? { cursor: "pointer" } : undefined}
     >
       <span className="calendarDay__num">{date.getDate()}</span>
@@ -498,7 +513,7 @@ function DayPanel({ dateKey, onClose }: { dateKey: string; onClose: () => void }
   return (
     <>
       <div className="dayPanel__backdrop" onClick={onClose} aria-hidden />
-      <div className="dayPanel dayPanel--open" role="dialog" aria-modal="true">
+      <div className="dayPanel dayPanel--open" role="dialog" aria-modal="true" aria-label={dateLabel}>
         <div className="dayPanel__head">
           <div>
             <div className="dayPanel__title">{dateLabel}</div>
@@ -515,7 +530,7 @@ function DayPanel({ dateKey, onClose }: { dateKey: string; onClose: () => void }
               </span>
             </div>
           </div>
-          <button className="modal__close" onClick={onClose} aria-label="Close">
+          <button type="button" className="modal__close" onClick={onClose} aria-label="Close">
             <span style={{ fontSize: 20 }}>×</span>
           </button>
         </div>
@@ -584,23 +599,8 @@ function DayTradeCard({ trade, onClick }: { trade: Trade; onClick: () => void })
   return (
     <button
       type="button"
+      className="dayTradeCard"
       onClick={onClick}
-      style={{
-        width: "100%",
-        textAlign: "left",
-        marginBottom: "var(--space-2)",
-        padding: "var(--space-3)",
-        background: "var(--surface-raised)",
-        border: "1px solid var(--border-subtle)",
-        borderRadius: "var(--radius-md)",
-        boxShadow: "var(--highlight-top)",
-        cursor: "pointer",
-        display: "grid",
-        gridTemplateColumns: "auto 1fr auto",
-        gap: "var(--space-3)",
-        alignItems: "center",
-        color: "var(--text-primary)",
-      }}
     >
       <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
         {/* Neutral: red is reserved for losses (and the brand accent). */}

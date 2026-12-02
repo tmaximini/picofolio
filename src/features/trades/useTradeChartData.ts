@@ -117,8 +117,8 @@ export function colorByOutcome(trade: Trade): "gain" | "loss" {
   if (buyQty === 0 || sellQty === 0) return "gain";
   const avgBuy = buyNotional / buyQty;
   const avgSell = sellNotional / sellQty;
-  if (trade.side === "LONG") return avgSell >= avgBuy ? "gain" : "loss";
-  return avgBuy >= avgSell ? "gain" : "loss";
+  // Both LONG and SHORT profit when average sell price ≥ average buy price.
+  return avgSell >= avgBuy ? "gain" : "loss";
 }
 
 export function useTradeChartData(trade: Trade): TradeChartData {

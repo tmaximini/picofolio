@@ -265,16 +265,25 @@ export function TradeForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const executions: TradeExecution[] = form.execs
-      .filter((ex) => ex.qty && ex.price)
-      .map((ex) => ({
+    const sym = form.symbol.toUpperCase().trim();
+    if (!sym) return;
+
+    const executions: TradeExecution[] = [];
+    for (const ex of form.execs) {
+      if (!ex.qty || !ex.price) continue;
+      const qty = parseFloat(ex.qty);
+      if (!Number.isFinite(qty) || qty <= 0) continue;
+      const dt = ex.at ? new Date(ex.at) : new Date();
+      const at = Number.isNaN(dt.getTime()) ? new Date().toISOString() : dt.toISOString();
+      executions.push({
         id: ex.id,
         action: ex.action,
-        at: new Date(ex.at).toISOString(),
-        qty: parseInt(ex.qty, 10),
+        at,
+        qty,
         priceCents: dollarsToCents(ex.price),
         feeCents: dollarsToCents(ex.fee || "0"),
-      }));
+      });
+    }
 
     const tags = form.tags
       .split(",")
@@ -288,7 +297,7 @@ export function TradeForm({
 
     onSubmit({
       market: form.market,
-      symbol: form.symbol.toUpperCase().trim(),
+      symbol: sym,
       side: form.side,
       targetCents: form.target ? dollarsToCents(form.target) : undefined,
       stopCents: form.stop ? dollarsToCents(form.stop) : undefined,

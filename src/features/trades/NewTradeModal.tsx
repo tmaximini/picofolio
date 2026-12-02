@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { useAccounts, useAddTrade, useSelectedAccountId } from "@/store/selectors";
+import { useAccounts, useAddAccount, useAddTrade, useSelectedAccountId } from "@/store/selectors";
 import { ALL_ACCOUNTS } from "@/store";
 import type { Trade } from "@/lib/trades";
 import { TradeForm, type TradePrefill } from "./TradeForm";
@@ -17,10 +17,11 @@ type NewTradeModalProps = {
 
 export function NewTradeModal({ onClose, initialSymbol, prefill, onSaved }: NewTradeModalProps) {
   const addTrade = useAddTrade();
+  const addAccount = useAddAccount();
   const accounts = useAccounts();
   const selectedAccountId = useSelectedAccountId();
   // New trades land in the active account; in the "All Accounts" roll-up
-  // fall back to the first account so the trade always has a home.
+  // fall back to the first account (or lazily create one on a fresh empty start).
   const targetAccountId =
     selectedAccountId !== ALL_ACCOUNTS
       ? selectedAccountId
@@ -59,9 +60,11 @@ export function NewTradeModal({ onClose, initialSymbol, prefill, onSaved }: NewT
           prefill={prefill}
           submitLabel="Save"
           onSubmit={(data) => {
+            const accountId =
+              targetAccountId || addAccount({ name: "Trading", source: "manual" });
             const trade: Trade = {
               id: `t-${Math.random().toString(36).slice(2, 10)}`,
-              accountId: targetAccountId,
+              accountId,
               symbol: data.symbol,
               market: data.market,
               side: data.side,

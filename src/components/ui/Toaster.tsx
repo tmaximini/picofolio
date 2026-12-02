@@ -18,7 +18,7 @@ export function Toaster() {
   if (toasts.length === 0) return null;
 
   return createPortal(
-    <div className="toaster">
+    <div className="toaster" role="region" aria-label="Notifications" aria-live="polite">
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} />
       ))}
@@ -52,6 +52,7 @@ function ToastItem({ toast }: { toast: Toast }) {
   return (
     <button
       type="button"
+      role={toast.kind === "error" ? "alert" : "status"}
       className={`toast toast--${toast.kind}`}
       onClick={() => dismiss(toast.id)}
       onMouseEnter={() => setPaused(true)}

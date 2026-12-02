@@ -52,7 +52,15 @@ export function TradeTable({ trades, onRowClick, accountNameById }: TradeTablePr
     cols.push(
       { id: "status", header: "Status", enableSorting: false },
       { id: "side", header: "Side", enableSorting: false },
-      { id: "qty", header: "Qty", accessorFn: (t) => t.executions.reduce((s, e) => s + e.qty, 0), ...rNum },
+      {
+        id: "qty",
+        header: "Qty",
+        accessorFn: (t) =>
+          t.executions
+            .filter((e) => (t.side === "LONG" ? e.action === "BUY" : e.action === "SELL"))
+            .reduce((s, e) => s + e.qty, 0),
+        ...rNum,
+      },
       { id: "entry", header: "Entry", ...num },
       { id: "exit", header: "Exit", ...num },
       { id: "entryTotal", header: "Entry $", ...num },

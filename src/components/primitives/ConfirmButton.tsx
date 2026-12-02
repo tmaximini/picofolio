@@ -9,6 +9,7 @@ type ConfirmButtonProps = {
   danger?: boolean;
   disabled?: boolean;
   title?: string;
+  "aria-label"?: string;
 };
 
 /**
@@ -23,6 +24,7 @@ export function ConfirmButton({
   danger,
   disabled,
   title,
+  "aria-label": ariaLabel,
 }: ConfirmButtonProps) {
   const [armed, setArmed] = useState(false);
 
@@ -37,6 +39,7 @@ export function ConfirmButton({
       className={armed || danger ? "btn--danger" : undefined}
       disabled={disabled}
       title={title}
+      aria-label={ariaLabel}
       aria-live="polite"
       onClick={() => {
         if (armed) {
@@ -48,7 +51,12 @@ export function ConfirmButton({
       }}
       onBlur={() => setArmed(false)}
       onKeyDown={(e) => {
-        if (e.key === "Escape") setArmed(false);
+        if (e.key === "Escape" && armed) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.nativeEvent.stopImmediatePropagation();
+          setArmed(false);
+        }
       }}
     >
       {armed ? confirmLabel : children}

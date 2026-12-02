@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
-import { Button, Modal } from "@/components/primitives";
+import { Button, ConfirmButton, Modal } from "@/components/primitives";
 import { ACCOUNT_COLORS, defaultColorForUse, type AccountUse } from "@/lib/mock";
 import {
   useAccountById,
@@ -131,13 +131,6 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
 
   const onDelete = () => {
     if (!editing || !accountId) return;
-    if (
-      !confirm(
-        `Delete "${editing.name}"? Its holdings, trades, and setups are permanently removed.`,
-      )
-    ) {
-      return;
-    }
     removeAccount(accountId);
     pushToast({ kind: "info", title: `${editing.name} deleted`, duration: 3000 });
     onClose();
@@ -151,22 +144,14 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
       footer={
         <div className="accountForm__foot">
           {isEdit && (
-            <Button className="btn--danger" onClick={onDelete}>
+            <ConfirmButton danger confirmLabel="Delete account?" onConfirm={onDelete}>
               <Trash2 size={13} strokeWidth={1.75} />
               <span>Delete</span>
-            </Button>
+            </ConfirmButton>
           )}
           <div className="accountForm__footRight">
             <Button onClick={onClose}>Cancel</Button>
-            <Button
-              onClick={onSubmit}
-              disabled={!canSave}
-              style={{
-                background: "var(--accent)",
-                borderColor: "var(--accent)",
-                color: "#fff",
-              }}
-            >
+            <Button variant="primary" onClick={onSubmit} disabled={!canSave}>
               {isEdit ? "Save" : "Create account"}
             </Button>
           </div>
@@ -174,8 +159,9 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
       }
     >
       <div className="tradeForm__field">
-        <label className="tradeForm__label">Name</label>
+        <label className="tradeForm__label" htmlFor="acct-form-name">Name</label>
         <input
+          id="acct-form-name"
           className="tradeForm__input"
           value={name}
           onChange={(e) => setName(e.target.value)}

@@ -179,6 +179,7 @@ export function JournalStats({ scope, onOpenTrade, onOpenJournal }: JournalStats
                   : "journalStats__iconToggle"
               }
               aria-pressed={showEmpty}
+              aria-label={showEmpty ? "Hide empty days" : "Show empty days"}
               title={showEmpty ? "Hide empty days" : "Show empty days"}
               onClick={toggleEmpty}
             >

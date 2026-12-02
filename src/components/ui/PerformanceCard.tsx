@@ -1,5 +1,5 @@
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Eyebrow } from "@/components/primitives";
 import { formatMoney, formatPct } from "@/lib/money";
 import { PERF_RANGES, computePctSeries, type PctPoint, type PerfRange } from "@/lib/perf";
@@ -34,19 +34,27 @@ export function PerformanceCard({ label, valueCents, series, scope, currency = "
   const intraday = useIntradayPctSeries(scope ?? null, range);
 
   // While an intraday series is expected but its bars are still in flight
-  // (e.g. right after a range toggle), hold the last settled curve instead
-  // of flashing the low-detail daily fallback for a beat.
-  const lastSettled = useRef<{ points: PctPoint[]; usingIntraday: boolean } | null>(null);
+  // (e.g. right after a range toggle), hold the last settled curve for THIS
+  // scope instead of flashing the daily fallback — never carry a curve across
+  // an account scope switch.
+  const [settled, setSettled] = useState<{
+    scope: string | undefined;
+    points: PctPoint[];
+    usingIntraday: boolean;
+  } | null>(null);
+  const sameScopeSettled = settled && settled.scope === scope ? settled : null;
   let usingIntraday = intraday.active;
   let pct = usingIntraday ? intraday.points : dailyPct;
-  const holding = intraday.pending && !intraday.active && lastSettled.current != null;
+  const holding = intraday.pending && !intraday.active && sameScopeSettled != null;
   if (holding) {
-    pct = lastSettled.current!.points;
-    usingIntraday = lastSettled.current!.usingIntraday;
+    pct = sameScopeSettled.points;
+    usingIntraday = sameScopeSettled.usingIntraday;
   }
   useEffect(() => {
-    if (!holding && pct.length >= 2) lastSettled.current = { points: pct, usingIntraday };
-  });
+    if (!holding && pct.length >= 2) {
+      setSettled({ scope, points: pct, usingIntraday });
+    }
+  }, [holding, pct, scope, usingIntraday]);
 
   const periodReturn = pct.length > 0 ? pct[pct.length - 1]!.value / 100 : null;
   const tone =
