@@ -19,7 +19,7 @@ import {
   GlyphSettings,
   GlyphWatchlist,
 } from "@/components/layout/nav-glyphs";
-import { Kbd } from "@/components/primitives";
+import { ErrorBoundary, Kbd } from "@/components/primitives";
 import {
   AccountFormModal,
   AccountSwitcher,
@@ -99,9 +99,11 @@ export type LandingState = { about?: boolean };
 
 export function App() {
   return (
-    <BrowserRouter>
-      <AppInner />
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <AppInner />
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }
 
@@ -144,6 +146,13 @@ function Workspace() {
   const [navOpen, setNavOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth > 900,
   );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 901px)");
+    const onChange = (e: MediaQueryListEvent) => setNavOpen(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const onNavSelect = (id: string) => {
     if (id.startsWith("/")) navigate(id);
@@ -224,7 +233,7 @@ function Workspace() {
       { combo: "g r", handler: () => navigate("/review") },
       { combo: "g s", handler: () => navigate("/settings") },
     ],
-    [navigate, syncAll, scopedAccountId, openNewTrade],
+    [navigate, syncAll, openNewTrade],
   );
   useHotkeys(bindings);
 

@@ -4,6 +4,7 @@ export { Button } from "./Button";
 export { Card } from "./Card";
 export { ConfirmButton } from "./ConfirmButton";
 export { EmptyState } from "./EmptyState";
+export { ErrorBoundary } from "./ErrorBoundary";
 export { Eyebrow } from "./Eyebrow";
 export { InfoTip } from "./InfoTip";
 export { Kbd } from "./Kbd";

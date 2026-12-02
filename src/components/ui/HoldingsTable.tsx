@@ -33,8 +33,9 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
     [accounts],
   );
 
-  const toggle = (symbol: string) =>
-    setExpanded((cur) => (cur === symbol ? null : symbol));
+  const rowKey = (h: Holding) => `${h.accountId}:${h.symbol}`;
+  const toggle = (key: string) =>
+    setExpanded((cur) => (cur === key ? null : key));
 
   const showAccount = !accountId;
   const showWeight = Boolean(accountId);
@@ -90,20 +91,24 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
       minWidth={760}
       data={metrics}
       columns={columns}
-      getRowId={(m) => m.holding.symbol}
+      getRowId={(m) => rowKey(m.holding)}
       initialSorting={[{ id: "value", desc: true }]}
-      renderRow={(m) => (
-        <HoldingRow
-          metrics={m}
-          accountName={accountNameById.get(m.holding.accountId) ?? "—"}
-          isOpen={expanded === m.holding.symbol}
-          onToggle={toggle}
-          showAccount={showAccount}
-          showWeight={showWeight}
-          totalValueCents={totalValueCents}
-          colSpan={colSpan}
-        />
-      )}
+      renderRow={(m) => {
+        const key = rowKey(m.holding);
+        return (
+          <HoldingRow
+            metrics={m}
+            rowId={key}
+            accountName={accountNameById.get(m.holding.accountId) ?? "—"}
+            isOpen={expanded === key}
+            onToggle={toggle}
+            showAccount={showAccount}
+            showWeight={showWeight}
+            totalValueCents={totalValueCents}
+            colSpan={colSpan}
+          />
+        );
+      }}
       footer={
         showCashRow ? (
           <CashRow
@@ -121,9 +126,10 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
 
 type HoldingRowProps = {
   metrics: HoldingMetrics;
+  rowId: string;
   accountName: string;
   isOpen: boolean;
-  onToggle: (symbol: string) => void;
+  onToggle: (rowId: string) => void;
   showAccount: boolean;
   showWeight: boolean;
   totalValueCents: number | null;
@@ -132,6 +138,7 @@ type HoldingRowProps = {
 
 function HoldingRow({
   metrics,
+  rowId,
   accountName,
   isOpen,
   onToggle,
@@ -152,7 +159,14 @@ function HoldingRow({
     <Fragment>
       <tr
         className={isOpen ? "holdings__row holdings__row--open" : "holdings__row"}
-        onClick={() => onToggle(holding.symbol)}
+        onClick={() => onToggle(rowId)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggle(rowId);
+          }
+        }}
+        tabIndex={0}
         aria-expanded={isOpen}
       >
         <td className="holdings__caret" data-col="caret">
