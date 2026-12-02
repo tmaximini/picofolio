@@ -19,7 +19,9 @@ export type ParsedOption = {
   strikeCents: number;
 };
 
-const OCC_RE = /^([A-Z0-9.\-]+)\s+(\d{6})([CP])(\d{8})$/;
+// Matches both spaced OCC (`MSFT  260529C00465000`) and compact OSI
+// (`MSFT260529C00465000`); leading letter prevents matching numeric tickers.
+const OCC_RE = /^([A-Z][A-Z0-9.\-]{0,5})\s*(\d{6})([CP])(\d{8})$/;
 
 /** Standard US equity/index option contract multiplier. */
 export const OPTION_MULTIPLIER = 100;

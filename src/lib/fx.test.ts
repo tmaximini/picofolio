@@ -78,6 +78,20 @@ describe("fxPairsNeeded", () => {
     expect(pairs).toContain("EURUSD=X");
     expect(pairs).toContain("CNYUSD=X");
   });
+
+  it("includes direct instrument → portfolioBase crosses under mixed account bases", () => {
+    const accounts = [
+      { id: "eur", baseCurrency: "EUR" },
+      { id: "usd", baseCurrency: "USD" },
+    ] as unknown as Account[];
+    const holdings = [{ accountId: "eur", symbol: "025560.KS", currency: "KRW" }] as unknown as import("./mock").Holding[];
+    const trades = [{ accountId: "eur", currency: "GBP" }] as unknown as Trade[];
+    const pairs = fxPairsNeeded(holdings, trades, accounts, "USD", {});
+    expect(pairs).toContain("KRWEUR=X");
+    expect(pairs).toContain("KRWUSD=X");
+    expect(pairs).toContain("GBPEUR=X");
+    expect(pairs).toContain("GBPUSD=X");
+  });
 });
 
 describe("portfolioBaseOf", () => {

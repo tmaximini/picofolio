@@ -4,7 +4,12 @@ import { Eyebrow } from "@/components/primitives";
 import { formatMoney, formatPct } from "@/lib/money";
 import { PERF_RANGES, computePctSeries, type PctPoint, type PerfRange } from "@/lib/perf";
 import { ALL_ACCOUNTS } from "@/store";
-import { useIntradayPctSeries, useScopeCashFlows, type ValuePoint } from "@/store/selectors";
+import {
+  useIntradayPctSeries,
+  useScopeCashFlows,
+  useScopeHasNav,
+  type ValuePoint,
+} from "@/store/selectors";
 import { PerformanceChart } from "./PerformanceChart";
 
 type PerformanceCardProps = {
@@ -28,10 +33,14 @@ export function PerformanceCard({ label, valueCents, series, scope, currency = "
   const [range, setRange] = useState<PerfRange>("All");
 
   // Time-weighted: deposits, withdrawals and sub-account transfers are taken
-  // out of the curve, matching IBKR's own return figures.
-  const { flows } = useScopeCashFlows(scope ?? ALL_ACCOUNTS);
+  // out of the curve, matching IBKR's own return figures. When broker NAV
+  // history exists, stick to it on 7D/MTD instead of overriding with a static
+  // holdings intraday back-projection (which ignores trades & cash flows).
+  const resolvedScope = scope ?? ALL_ACCOUNTS;
+  const hasNav = useScopeHasNav(resolvedScope);
+  const { flows } = useScopeCashFlows(resolvedScope);
   const dailyPct = useMemo(() => computePctSeries(series, range, flows), [series, range, flows]);
-  const intraday = useIntradayPctSeries(scope ?? null, range);
+  const intraday = useIntradayPctSeries(hasNav ? null : (scope ?? null), range);
 
   // While an intraday series is expected but its bars are still in flight
   // (e.g. right after a range toggle), hold the last settled curve instead
@@ -93,6 +102,7 @@ export function PerformanceCard({ label, valueCents, series, scope, currency = "
           height={300}
           format="percent"
           timeVisible={usingIntraday}
+          currency={currency}
         />
       )}
 

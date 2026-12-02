@@ -28,6 +28,7 @@ const US_EXCHANGES = new Set([
   "NYSENAT",
   "PSE",
   "CHX",
+  "SMART",
 ]);
 
 /** IBKR listingExchange code → Yahoo suffix. */
@@ -85,7 +86,7 @@ const KNOWN_SUFFIXES = new Set(Object.values(SUFFIX_BY_EXCHANGE));
 /** True when the exchange code is neither US nor in the suffix map. */
 export function isUnknownExchange(listingExchange: string): boolean {
   const code = listingExchange.toUpperCase();
-  return !US_EXCHANGES.has(code) && SUFFIX_BY_EXCHANGE[code] == null;
+  return !US_EXCHANGES.has(code) && !Object.hasOwn(SUFFIX_BY_EXCHANGE, code);
 }
 
 /**
@@ -102,7 +103,8 @@ export function yahooSymbolFor(
   const dot = symbol.lastIndexOf(".");
   if (dot > 0 && KNOWN_SUFFIXES.has(symbol.slice(dot))) return symbol;
 
-  const suffix = SUFFIX_BY_EXCHANGE[listingExchange.toUpperCase()];
+  const code = listingExchange.toUpperCase();
+  const suffix = Object.hasOwn(SUFFIX_BY_EXCHANGE, code) ? SUFFIX_BY_EXCHANGE[code] : undefined;
   if (!suffix) return symbol; // US or unknown → bare
 
   let body = symbol;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   customRange,
+  eachDayKey,
   formatSpan,
   labelForRange,
   paramToRange,
@@ -45,5 +46,13 @@ describe("range values", () => {
 
   it("lists recent months newest first, across a year boundary", () => {
     expect(recentMonths(3, new Date(2026, 0, 15))).toEqual(["2026-01", "2025-12", "2025-11"]);
+  });
+
+  it("rejects impossible calendar dates in URL params and caps day iteration", () => {
+    expect(paramToRange("2026-99")).toBeNull();
+    expect(paramToRange("2026-02-31_2026-03-01")).toBeNull();
+    expect(paramToRange("0001-01-01_2026-09-01")).toBeNull();
+    expect(eachDayKey("2026-01-01", "2026-01-03")).toEqual(["2026-01-01", "2026-01-02", "2026-01-03"]);
+    expect(eachDayKey("1970-01-01", "2099-12-31").length).toBeLessThanOrEqual(3660);
   });
 });

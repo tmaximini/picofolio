@@ -231,6 +231,8 @@ export function SetupChart({
             title={`TradingView ${symbol}`}
             src={tradingViewEmbedUrl(symbol, { interval: "60" })}
             style={{ width: "100%", height: "100%", border: 0, display: "block" }}
+            sandbox="allow-scripts allow-same-origin allow-popups"
+            referrerPolicy="no-referrer"
             allowFullScreen
           />
         </div>

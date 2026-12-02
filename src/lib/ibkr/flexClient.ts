@@ -82,7 +82,10 @@ function ibkrError(code: string, ibkrMessage: string): FlexError {
 
 /** Non-2xx from our proxy (Vite in dev, the Worker in production). */
 async function httpError(res: Response, label: string): Promise<FlexError> {
-  const body = (await res.text().catch(() => "")).slice(0, 200);
+  // Redact any `t=<token>` that an upstream error page might echo back.
+  const body = (await res.text().catch(() => ""))
+    .replace(/([?&]t=)[^&\s"'<>]+/gi, "$1[redacted]")
+    .slice(0, 200);
   const code = `HTTP ${res.status}`;
   if (res.status === 400 && /header/i.test(body)) {
     return new FlexError("This tab is running an older version of Picofolio. Reload the page and sync again.", code);
@@ -110,6 +113,16 @@ const SEND_INITIAL_BACKOFF_MS = 5_000;
 // blip shouldn't abort the whole sync, so retry those a few times fast.
 const NET_MAX_ATTEMPTS = 3;
 const NET_BACKOFF_MS = 1_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+function withTimeout(signal?: AbortSignal): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
+    return signal;
+  }
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  if (!signal) return timeout;
+  return typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timeout]) : signal;
+}
 
 /**
  * fetch() that retries transient network failures (thrown errors) and 5xx
@@ -127,7 +140,7 @@ async function fetchWithRetry(
   for (let attempt = 0; attempt < NET_MAX_ATTEMPTS; attempt++) {
     try {
       const res = await fetch(url, {
-        signal: opts.signal,
+        signal: withTimeout(opts.signal),
         headers: { [FLEX_TOKEN_HEADER]: token },
         cache: "no-store",
       });
@@ -137,8 +150,8 @@ async function fetchWithRetry(
         return res;
       }
     } catch (err) {
-      // An intentional cancel is not a transient failure — never retry it.
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      // An intentional caller cancel is not a transient failure — never retry it.
+      if (opts.signal?.aborted) throw err;
       lastError = new FlexError("Couldn't reach the sync proxy. Check your connection and try again.", "network");
     }
     await delay(NET_BACKOFF_MS * 2 ** attempt, opts.signal);
@@ -217,10 +230,11 @@ export async function pollFlexStatement(
     if (!res.ok) throw await httpError(res, "GetStatement");
     const xml = await res.text();
 
-    // Is this an error envelope? The real report (<FlexQueryResponse>) has no
-    // top-level <Status>, so a Status here means "still generating" or "failed".
-    const status = extractTag(xml, "Status")?.toLowerCase();
-    const errorCode = extractTag(xml, "ErrorCode");
+    // Is this an error envelope? Only <FlexStatementResponse> carries <Status>;
+    // the real report starts with <FlexQueryResponse>.
+    const isEnvelope = /<FlexStatementResponse\b/i.test(xml) && !/<FlexQueryResponse\b/i.test(xml);
+    const status = isEnvelope ? extractTag(xml, "Status")?.toLowerCase() : undefined;
+    const errorCode = isEnvelope ? extractTag(xml, "ErrorCode") : null;
 
     // While IBKR is still building the statement it returns Warn/1019 — but
     // also sometimes Fail/1001 ("could not be generated yet, try again

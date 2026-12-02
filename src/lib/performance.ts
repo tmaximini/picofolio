@@ -105,10 +105,16 @@ export function computePerformance(
    *  (correct for all-USD data). */
   fx?: { base: string; prices: FxSeriesSource },
 ): Performance {
-  const rows: ClosedRow[] = [];
+  const rows: (ClosedRow & { closedAt: string })[] = [];
   for (const t of trades) {
     const tot = deriveTotals(t);
     if (tot.status === "OPEN") continue;
+    const dateKey = tradeDateKey(t);
+    if (!dateKey) continue;
+    const closedAt =
+      t.executions.length > 0
+        ? t.executions.reduce((a, b) => (b.at > a.at ? b : a)).at
+        : dateKey;
     const returnCents = fx
       ? convertCents(tot.returnCents, tradeFxRate(t, fx.base, fx.prices))
       : tot.returnCents;
@@ -121,11 +127,12 @@ export function computePerformance(
       returnCents,
       rMultiple: tot.rMultiple,
       holdMs: tot.holdMs,
-      dateKey: tradeDateKey(t),
+      dateKey,
+      closedAt,
     });
   }
-  // Chronological — equity, streaks and drawdown all read in trade order.
-  rows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  // Chronological (full timestamp so same-day streaks/drawdown are deterministic).
+  rows.sort((a, b) => a.closedAt.localeCompare(b.closedAt));
 
   let netCents = 0;
   let wins = 0;
@@ -218,7 +225,12 @@ export function computePerformance(
   }));
   for (const r of rows) {
     if (r.rMultiple == null) continue;
-    const idx = R_BINS.findIndex((b) => r.rMultiple! >= b.lo && r.rMultiple! < b.hi);
+    const val = r.rMultiple;
+    // First bin is `≤ −2R` (inclusive of -2); subsequent bins are half-open.
+    const idx =
+      val <= R_BINS[0]!.hi
+        ? 0
+        : R_BINS.findIndex((b, i) => i > 0 && val > (i === 1 ? b.lo : -Infinity) && val >= b.lo && val < b.hi);
     if (idx >= 0) {
       rBuckets[idx]!.count++;
       rBuckets[idx]!.pnlCents += r.returnCents;
@@ -320,8 +332,10 @@ export function breakdownBy(rows: ClosedRow[], dim: BreakdownDimension): Breakdo
 }
 
 /** The day before a YYYY-MM-DD key — the $0 anchor ahead of the first close. */
-function dayBeforeKey(key: string): string {
+function dayBeforeKey(key: string): string | null {
+  if (!key) return null;
   const d = new Date(`${key}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }

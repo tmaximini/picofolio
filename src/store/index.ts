@@ -348,18 +348,88 @@ function genId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/** Monotonic counter bumped on full local wipes so in-flight async fetches
+ *  (price loads, 2-minute IBKR Flex polls) can never write stale data back
+ *  after a user clears data. */
+let storeEpoch = 0;
+
+/** Active AbortControllers for in-flight IBKR Flex syncs, keyed by connection id. */
+const activeSyncControllers = new Map<string, AbortController>();
+
+function abortSync(connectionId: string | undefined) {
+  if (!connectionId) return;
+  const ctrl = activeSyncControllers.get(connectionId);
+  if (ctrl) {
+    ctrl.abort();
+    activeSyncControllers.delete(connectionId);
+  }
+}
+
+function abortAllSyncs() {
+  for (const ctrl of activeSyncControllers.values()) ctrl.abort();
+  activeSyncControllers.clear();
+}
+
+/** Standalone UI preference keys outside the Zustand persist blob. */
+const EXTRA_STORAGE_KEYS = [
+  "picofolio:journalChartMode",
+  "picofolio:journalShowEmptyDays",
+  "picofolio:holdingRange",
+];
+
+/**
+ * Quota-safe localStorage adapter. Price/option caches can grow over months
+ * toward the ~5 MB browser quota; if `setItem` throws QuotaExceededError,
+ * strip volatile caches (`prices`, `optionPrices`) and retry so user accounts,
+ * trades, notes, reviews, and credentials never fail to save.
+ */
+const safeLocalStorage = {
+  getItem: (name: string): string | null => {
+    try {
+      return localStorage.getItem(name);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name: string, value: string): void => {
+    try {
+      localStorage.setItem(name, value);
+    } catch {
+      try {
+        const parsed = JSON.parse(value) as { state?: Record<string, unknown>; version?: number };
+        if (parsed && typeof parsed === "object" && parsed.state) {
+          const trimmed = JSON.stringify({
+            ...parsed,
+            state: { ...parsed.state, prices: {}, optionPrices: {} },
+          });
+          localStorage.setItem(name, trimmed);
+        }
+      } catch {
+        // Storage completely unavailable (private mode / hard quota); keep running in memory.
+      }
+    }
+  },
+  removeItem: (name: string): void => {
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      // ignore
+    }
+  },
+};
+
 /**
  * IBKR <OpenPositions> → Holding records. Stocks are valued live via Yahoo;
- * options/futures (no Yahoo source) carry the broker's mark price as a
- * fallback so they still contribute to account value. A position with neither
- * a Yahoo source (non-stock) nor a mark price is skipped — it can't be valued.
+ * options/futures carry the broker's mark price (and market tag so futures
+ * never collide with Yahoo stock tickers). Open options at $0.00 mark are
+ * kept so short/OTM options remain visible until expiry.
  */
 function buildIbkrHoldings(accountId: string, positions: ParsedPosition[]): Holding[] {
   return positions
     .filter((p) => {
       if (p.qty === 0) return false;
-      if (p.market === "STOCK") return true; // priceable via Yahoo
-      return p.markPriceCents > 0; // options/futures need a broker mark
+      if (p.market === "STOCK" || p.market === "OPTION") return true;
+      return p.markPriceCents > 0;
     })
     .map((p) => ({
       symbol: p.symbol,
@@ -367,7 +437,10 @@ function buildIbkrHoldings(accountId: string, positions: ParsedPosition[]): Hold
       accountId,
       qty: p.qty,
       avgCostCents: p.avgCostCents,
-      ...(p.markPriceCents > 0 ? { lastPriceCents: p.markPriceCents } : {}),
+      market: p.market,
+      ...(p.markPriceCents > 0 || p.market === "OPTION"
+        ? { lastPriceCents: p.markPriceCents }
+        : {}),
       ...(p.currency ? { currency: p.currency } : {}),
       source: "ibkr" as const,
     }));
@@ -434,6 +507,25 @@ function firstOfThisMonthISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
+function executionsEqual(a: Trade["executions"], b: Trade["executions"]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.action !== y.action ||
+      x.at !== y.at ||
+      x.qty !== y.qty ||
+      x.priceCents !== y.priceCents ||
+      x.feeCents !== y.feeCents
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Merge a freshly parsed IBKR trade into its stored counterpart. Broker
  * facts (executions, side, market) follow the fresh parse — this is how an
@@ -442,8 +534,9 @@ function firstOfThisMonthISO(): string {
  */
 function mergeIbkrTrade(stored: Trade, parsed: Trade): Trade {
   if (
-    stored.executions.length === parsed.executions.length &&
+    executionsEqual(stored.executions, parsed.executions) &&
     stored.side === parsed.side &&
+    stored.market === parsed.market &&
     stored.accountId === parsed.accountId &&
     stored.symbol === parsed.symbol &&
     stored.currency === parsed.currency
@@ -469,7 +562,9 @@ function detectedBaseCurrency(
   byAccount: Record<string, string>,
   rawId: string,
 ): string | undefined {
-  return byAccount[rawId] ?? byAccount[""] ?? Object.values(byAccount)[0];
+  if (Object.hasOwn(byAccount, rawId)) return byAccount[rawId];
+  if (Object.hasOwn(byAccount, "")) return byAccount[""];
+  return Object.values(byAccount)[0];
 }
 
 /** Earliest execution timestamp across a parsed pull — the start of the
@@ -573,6 +668,7 @@ export const useStore = create<StoreState>()(
         const cur = get().prices[symbol];
         if (cur?.status === "loading") return;
         if (!opts?.force && isFresh(cur)) return;
+        const epoch = storeEpoch;
 
         set((s) => ({
           prices: {
@@ -583,6 +679,7 @@ export const useStore = create<StoreState>()(
 
         try {
           const daily = await fetchYahooDaily(symbol, "2y");
+          if (epoch !== storeEpoch) return;
           set((s) => ({
             prices: {
               ...s.prices,
@@ -595,6 +692,7 @@ export const useStore = create<StoreState>()(
             },
           }));
         } catch (err) {
+          if (epoch !== storeEpoch) return;
           set((s) => ({
             prices: {
               ...s.prices,
@@ -621,6 +719,7 @@ export const useStore = create<StoreState>()(
         ) {
           return;
         }
+        const epoch = storeEpoch;
         set((s) => ({
           intraday: {
             ...s.intraday,
@@ -629,6 +728,7 @@ export const useStore = create<StoreState>()(
         }));
         try {
           const points = await fetchYahooIntraday(symbol, startKey, endKey);
+          if (epoch !== storeEpoch) return;
           set((s) => ({
             intraday: {
               ...s.intraday,
@@ -636,6 +736,7 @@ export const useStore = create<StoreState>()(
             },
           }));
         } catch (err) {
+          if (epoch !== storeEpoch) return;
           set((s) => ({
             intraday: {
               ...s.intraday,
@@ -669,6 +770,7 @@ export const useStore = create<StoreState>()(
           }));
           return;
         }
+        const epoch = storeEpoch;
 
         set((s) => ({
           optionPrices: {
@@ -695,6 +797,7 @@ export const useStore = create<StoreState>()(
             // account value and day P&L. Top it up with the current mark.
             optionsPriceProvider.getQuote(symbol, token).catch(() => null),
           ]);
+          if (epoch !== storeEpoch) return;
           const points = live ? withLiveMark(history, live.markCents / 100, live.time) : history;
           set((s) => ({
             optionPrices: {
@@ -703,6 +806,7 @@ export const useStore = create<StoreState>()(
             },
           }));
         } catch (err) {
+          if (epoch !== storeEpoch) return;
           // Renamed/adjusted contract after a corporate action → not-found.
           // We do not try to resolve symbol changes here.
           const errorKind: OptionPriceErrorKind =
@@ -734,41 +838,49 @@ export const useStore = create<StoreState>()(
       },
 
       refreshAll: async (opts) => {
-        if (get().syncing) return;
+        if (get().syncing && !opts?.force) return;
+        const epoch = storeEpoch;
         set({ syncing: true });
-        // Unique, Yahoo-priceable symbols only — skip OCC option contracts
-        // (no daily history) and dedupe symbols held in multiple accounts.
-        const symbols = [
-          ...new Set(
-            [
-              ...get().holdings.map((h) => h.symbol),
-              ...get().watchlist.map((w) => w.symbol),
-            ].filter((s) => parseOccSymbol(s) == null),
-          ),
-        ];
-        // Eagerly prefetch live marks for open option positions too. The
-        // freshness guard avoids redundant hits and the no-token case
-        // short-circuits without a network call.
-        const optionSymbols = [
-          ...new Set(
-            get()
-              .holdings.map((h) => h.symbol)
-              .filter((s) => parseOccSymbol(s) != null),
-          ),
-        ];
-        await Promise.allSettled([
-          ...symbols.map((s) => get().loadPrice(s, { force: opts?.force })),
-          ...optionSymbols.map((s) => get().loadOptionPrice(s)),
-        ]);
-        // FX pairs AFTER the equity fetches settle: a manual holding's quote
-        // currency is inferred from its Yahoo response, so the pairs the
-        // conversion needs are only fully known now. (Explicit IBKR
-        // currencies would allow a first pass, but one pass afterwards
-        // covers both — loadPrice's freshness guard keeps it cheap.)
-        await get().loadFxPairs();
-        // lastSyncAt also nudges the intraday reconstruction (its load effect
-        // keys on it), so charts re-pull bars after an explicit sync.
-        set({ syncing: false, lastSyncAt: Date.now() });
+        try {
+          // Unique, Yahoo-priceable equities only — skip OCC option contracts
+          // and non-stock broker instruments (e.g. futures like `ES`, which
+          // would collide with unrelated Yahoo equity tickers).
+          const symbols = [
+            ...new Set(
+              [
+                ...get()
+                  .holdings.filter((h) => h.market == null || h.market === "STOCK")
+                  .map((h) => h.symbol),
+                ...get().watchlist.map((w) => w.symbol),
+              ].filter((s) => parseOccSymbol(s) == null),
+            ),
+          ];
+          // Eagerly prefetch live marks for open option positions too. The
+          // freshness guard avoids redundant hits and the no-token case
+          // short-circuits without a network call.
+          const optionSymbols = [
+            ...new Set(
+              get()
+                .holdings.map((h) => h.symbol)
+                .filter((s) => parseOccSymbol(s) != null),
+            ),
+          ];
+          await Promise.allSettled([
+            ...symbols.map((s) => get().loadPrice(s, { force: opts?.force })),
+            ...optionSymbols.map((s) => get().loadOptionPrice(s)),
+          ]);
+          if (epoch !== storeEpoch) return;
+          // FX pairs AFTER the equity fetches settle: a manual holding's quote
+          // currency is inferred from its Yahoo response, so the pairs the
+          // conversion needs are only fully known now.
+          await get().loadFxPairs();
+          if (epoch !== storeEpoch) return;
+          // lastSyncAt also nudges the intraday reconstruction (its load effect
+          // keys on it), so charts re-pull bars after an explicit sync.
+          set({ lastSyncAt: Date.now() });
+        } finally {
+          if (epoch === storeEpoch) set({ syncing: false });
+        }
       },
 
       syncAll: async (opts) => {
@@ -864,7 +976,8 @@ export const useStore = create<StoreState>()(
         return id;
       },
 
-      updateAccount: (id, patch) =>
+      updateAccount: (id, patch) => {
+        const prevBase = get().accounts.find((a) => a.id === id)?.baseCurrency;
         set((s) => ({
           accounts: s.accounts.map((a) =>
             a.id === id
@@ -889,40 +1002,74 @@ export const useStore = create<StoreState>()(
                 }
               : a,
           ),
-        })),
+        }));
+        if (patch.baseCurrency != null && patch.baseCurrency !== prevBase) {
+          void get().loadFxPairs();
+        }
+      },
 
       resetAccount: (id) =>
-        set((s) => ({
-          trades: s.trades.filter((t) => t.accountId !== id),
-          holdings: s.holdings.filter((h) => h.accountId !== id),
-          setups: s.setups.filter((sp) => sp.accountId !== id),
-          navHistory: Object.fromEntries(
-            Object.entries(s.navHistory).filter(([k]) => k !== id),
-          ),
-          cashFlows: Object.fromEntries(Object.entries(s.cashFlows).filter(([k]) => k !== id)),
-          accounts: s.accounts.map((a) =>
-            a.id === id
-              ? { ...a, cashCents: 0, updatedAt: new Date().toISOString() }
-              : a,
-          ),
-        })),
+        set((s) => {
+          const droppedTradeIds = new Set(
+            s.trades.filter((t) => t.accountId === id).map((t) => t.id),
+          );
+          return {
+            trades: s.trades.filter((t) => t.accountId !== id),
+            holdings: s.holdings.filter((h) => h.accountId !== id),
+            setups: s.setups.filter((sp) => sp.accountId !== id),
+            reviews: Object.fromEntries(
+              Object.entries(s.reviews).filter(([k]) => !droppedTradeIds.has(k)),
+            ),
+            deletedTradeIds: s.deletedTradeIds.filter((tid) => !droppedTradeIds.has(tid)),
+            navHistory: Object.fromEntries(
+              Object.entries(s.navHistory).filter(([k]) => k !== id),
+            ),
+            cashFlows: Object.fromEntries(Object.entries(s.cashFlows).filter(([k]) => k !== id)),
+            accounts: s.accounts.map((a) =>
+              a.id === id
+                ? { ...a, cashCents: 0, updatedAt: new Date().toISOString() }
+                : a,
+            ),
+          };
+        }),
 
-      removeAccount: (id) =>
-        set((s) => ({
-          // Cascade: drop the account and everything scoped to it.
-          accounts: s.accounts.filter((a) => a.id !== id),
-          holdings: s.holdings.filter((h) => h.accountId !== id),
-          trades: s.trades.filter((t) => t.accountId !== id),
-          setups: s.setups.filter((sp) => sp.accountId !== id),
-          notes: s.notes.filter((n) => n.accountId !== id),
-          navHistory: Object.fromEntries(
-            Object.entries(s.navHistory).filter(([k]) => k !== id),
-          ),
-          cashFlows: Object.fromEntries(Object.entries(s.cashFlows).filter(([k]) => k !== id)),
-          // If it was the active scope, fall back to the roll-up.
-          selectedAccountId:
-            s.selectedAccountId === id ? ALL_ACCOUNTS : s.selectedAccountId,
-        })),
+      removeAccount: (id) => {
+        const target = get().accounts.find((a) => a.id === id);
+        const connId = target?.flexConnectionId;
+        const stillReferenced =
+          connId != null &&
+          get().accounts.some((a) => a.id !== id && a.flexConnectionId === connId);
+        if (connId && !stillReferenced) abortSync(connId);
+        set((s) => {
+          const droppedTradeIds = new Set(
+            s.trades.filter((t) => t.accountId === id).map((t) => t.id),
+          );
+          return {
+            // Cascade: drop the account, everything scoped to it, and any
+            // now-unreferenced IBKR credentials so tokens aren't left behind.
+            accounts: s.accounts.filter((a) => a.id !== id),
+            ibkrConnections:
+              connId && !stillReferenced
+                ? s.ibkrConnections.filter((c) => c.id !== connId)
+                : s.ibkrConnections,
+            holdings: s.holdings.filter((h) => h.accountId !== id),
+            trades: s.trades.filter((t) => t.accountId !== id),
+            setups: s.setups.filter((sp) => sp.accountId !== id),
+            notes: s.notes.filter((n) => n.accountId !== id),
+            reviews: Object.fromEntries(
+              Object.entries(s.reviews).filter(([k]) => !droppedTradeIds.has(k)),
+            ),
+            deletedTradeIds: s.deletedTradeIds.filter((tid) => !droppedTradeIds.has(tid)),
+            navHistory: Object.fromEntries(
+              Object.entries(s.navHistory).filter(([k]) => k !== id),
+            ),
+            cashFlows: Object.fromEntries(Object.entries(s.cashFlows).filter(([k]) => k !== id)),
+            // If it was the active scope, fall back to the roll-up.
+            selectedAccountId:
+              s.selectedAccountId === id ? ALL_ACCOUNTS : s.selectedAccountId,
+          };
+        });
+      },
 
       // ---------- holdings ----------
 
@@ -1185,7 +1332,10 @@ export const useStore = create<StoreState>()(
 
       completeOnboarding: () => set({ onboarded: true }),
 
-      clearAllData: () =>
+      clearAllData: () => {
+        storeEpoch++;
+        abortAllSyncs();
+        for (const k of EXTRA_STORAGE_KEYS) safeLocalStorage.removeItem(k);
         set({
           accounts: [],
           holdings: [],
@@ -1201,6 +1351,7 @@ export const useStore = create<StoreState>()(
           journalRange: DEFAULT_DATE_RANGE,
           calendarMonth: firstOfThisMonthISO(),
           ibkrConnections: [],
+          toasts: [],
           prices: {},
           intraday: {},
           optionPrices: {},
@@ -1209,9 +1360,11 @@ export const useStore = create<StoreState>()(
           marketDataToken: null,
           lastSyncAt: null,
           syncing: false,
+          syncingAll: false,
           // Drop straight back to the first-run landing page.
           onboarded: false,
-        }),
+        });
+      },
 
       // ---------- IBKR (multi-connection) ----------
 
@@ -1247,14 +1400,16 @@ export const useStore = create<StoreState>()(
               : c,
           ),
         })),
-      removeIbkrConnection: (id) =>
+      removeIbkrConnection: (id) => {
+        abortSync(id);
         set((s) => ({
           ibkrConnections: s.ibkrConnections.filter((c) => c.id !== id),
           // Unlink any account this connection fed; the account + its trades stay.
           accounts: s.accounts.map((a) =>
             a.flexConnectionId === id ? { ...a, flexConnectionId: undefined } : a,
           ),
-        })),
+        }));
+      },
 
       importIbkrXml: (xml, targetAccountId) => {
         const result = parseFlexXml(xml);
@@ -1305,24 +1460,32 @@ export const useStore = create<StoreState>()(
           });
         }
 
-        // Open positions → holdings.
-        if (result.positions.length > 0) {
+        // Open positions → holdings. Gate on section presence (not length > 0)
+        // so going 100% cash clears previously-held positions.
+        const hasOpenPositions = !result.missingSections.includes("Open Positions");
+        const hasCashReport = !result.missingSections.includes("Cash Report");
+        if (hasOpenPositions) {
           const byAccount = new Map<string, ParsedPosition[]>();
+          if (targetAccountId) {
+            byAccount.set(targetAccountId, []);
+          } else {
+            for (const rawId of result.accountIds) {
+              byAccount.set(resolve(rawId), []);
+            }
+          }
           for (const p of result.positions) {
             const accId = resolve(p.accountId);
             const arr = byAccount.get(accId) ?? [];
             arr.push(p);
             byAccount.set(accId, arr);
           }
-          const importedSymbols = new Set(result.positions.map((p) => p.symbol));
           set((s) => {
-            // When importing into one explicit account, consolidate: drop any
-            // stale IBKR holding for these symbols from *every* account so a
-            // mis-placed earlier import doesn't linger elsewhere.
+            // Only replace IBKR holdings in the target account(s) — never touch
+            // other accounts' holdings that happen to share a ticker.
             const stale = (h: Holding) =>
               h.source === "ibkr" &&
               (targetAccountId
-                ? importedSymbols.has(h.symbol)
+                ? h.accountId === targetAccountId
                 : byAccount.has(h.accountId));
             let holdings = s.holdings.filter((h) => !stale(h));
             for (const [accId, ps] of byAccount) {
@@ -1330,9 +1493,18 @@ export const useStore = create<StoreState>()(
             }
             return { holdings };
           });
-          if (result.cashCents !== 0) {
-            for (const accId of byAccount.keys()) {
-              get().updateAccount(accId, { cashCents: result.cashCents });
+        }
+        if (hasCashReport) {
+          if (targetAccountId) {
+            get().updateAccount(targetAccountId, { cashCents: result.cashCents });
+          } else {
+            const cashByResolved = new Map<string, number>();
+            for (const [rawId, cents] of Object.entries(result.cashByAccount)) {
+              const accId = resolve(rawId);
+              cashByResolved.set(accId, (cashByResolved.get(accId) ?? 0) + cents);
+            }
+            for (const [accId, cents] of cashByResolved) {
+              get().updateAccount(accId, { cashCents: cents });
             }
           }
         }
@@ -1419,15 +1591,30 @@ export const useStore = create<StoreState>()(
           });
           return;
         }
+        const epoch = storeEpoch;
+        const linkedAtStartId = get().accounts.find((a) => a.flexConnectionId === conn.id)?.id;
+        const controller = new AbortController();
+        activeSyncControllers.set(id, controller);
         patch({ status: "sending", error: null, lastAttemptAt: Date.now() });
         try {
           patch({ status: "polling" });
-          const xml = await fetchFlexStatement(conn.token, conn.queryId);
+          const xml = await fetchFlexStatement(conn.token, conn.queryId, {
+            signal: controller.signal,
+          });
+          if (
+            epoch !== storeEpoch ||
+            controller.signal.aborted ||
+            !get().ibkrConnections.some((c) => c.id === id)
+          ) {
+            return;
+          }
           patch({ status: "parsing" });
           const result = parseFlexXml(xml);
           // Resolve (or lazily create + link) the Account this connection
-          // feeds, then stamp every imported trade with its stable id.
+          // feeds. If the connection was linked to an account that was deleted
+          // while the sync was in flight, abort instead of resurrecting it.
           const linked = get().accounts.find((a) => a.flexConnectionId === conn.id);
+          if (linkedAtStartId != null && linked == null) return;
           const accountId =
             linked?.id ??
             get().addAccount({
@@ -1447,24 +1634,33 @@ export const useStore = create<StoreState>()(
           }
           const stamped = result.trades.map((t) => ({ ...t, accountId }));
           const prevById = new Map(get().trades.map((t) => [t.id, t]));
-          const fresh = stamped.filter((t) => !prevById.has(t.id));
-          // Trades whose stored copy gains executions on this pull — typically
-          // an open position that has since been closed.
+          const deletedSet = new Set(get().deletedTradeIds);
+          const fresh = stamped.filter((t) => !prevById.has(t.id) && !deletedSet.has(t.id));
+          // Trades whose stored copy changed executions on this pull — e.g.
+          // an open position that has since closed or picked up extra fills.
           const updated = stamped.filter((t) => {
             const prev = prevById.get(t.id);
-            return prev != null && prev.executions.length !== t.executions.length;
+            return prev != null && !executionsEqual(prev.executions, t.executions);
           });
-          if (stamped.length > 0) {
+          const hasTradesSection = !result.missingSections.includes("Trades");
+          if (hasTradesSection || stamped.length > 0) {
             set((s) => {
               const hadReal = s.trades.some((t) => t.source !== "demo");
               // Trades the user deleted stay deleted, even if IBKR sends them again.
               const deleted = new Set(s.deletedTradeIds);
+              // Snapshot stored IBKR trades before reconcile so `replace: true`
+              // still preserves user-authored journal fields (notes, tags, etc.).
+              const storedIbkrById = new Map(
+                s.trades.filter((t) => t.source === "ibkr").map((t) => [t.id, t]),
+              );
               let base = reconcileIbkrTrades(s.trades, stamped, {
                 accountId,
                 windowStart: result.periodFrom ?? pullWindowStart(stamped),
                 replace,
               });
-              if (!hadReal) base = base.filter((t) => t.source !== "demo");
+              if (!hadReal && stamped.length > 0) {
+                base = base.filter((t) => t.source !== "demo");
+              }
               // Upsert: refresh broker fields on already-imported trades so an
               // open trade picks up the closing executions a later pull brings.
               const parsedById = new Map(stamped.map((t) => [t.id, t]));
@@ -1473,7 +1669,12 @@ export const useStore = create<StoreState>()(
                 return p ? mergeIbkrTrade(t, p) : t;
               });
               const baseIds = new Set(base.map((t) => t.id));
-              const toAdd = stamped.filter((t) => !baseIds.has(t.id) && !deleted.has(t.id));
+              const toAdd = stamped
+                .filter((t) => !baseIds.has(t.id) && !deleted.has(t.id))
+                .map((t) => {
+                  const prev = storedIbkrById.get(t.id);
+                  return prev ? mergeIbkrTrade(prev, t) : t;
+                });
               return { trades: [...toAdd, ...base] };
             });
           }
@@ -1498,8 +1699,10 @@ export const useStore = create<StoreState>()(
             }));
           }
           // Replace this account's IBKR positions + cash from the snapshot
-          // (only when the query actually includes the OpenPositions section).
-          if (result.positions.length > 0) {
+          // whenever those sections exist in the statement (even when empty/flat).
+          const hasOpenPositions = !result.missingSections.includes("Open Positions");
+          const hasCashReport = !result.missingSections.includes("Cash Report");
+          if (hasOpenPositions) {
             const ibkrHoldings = buildIbkrHoldings(accountId, result.positions);
             set((s) => ({
               holdings: [
@@ -1509,6 +1712,8 @@ export const useStore = create<StoreState>()(
                 ...ibkrHoldings,
               ],
             }));
+          }
+          if (hasCashReport) {
             get().updateAccount(accountId, { cashCents: result.cashCents });
           }
           // Sample data doesn't belong next to real broker data: once the
@@ -1549,10 +1754,9 @@ export const useStore = create<StoreState>()(
           // if the query has no Open Positions section (so the account is $0).
           const stockPositions = buildIbkrHoldings(accountId, result.positions).length;
           const navDays = new Set(result.nav.map((n) => n.time)).size;
-          let posNote =
-            result.positions.length > 0
-              ? `${stockPositions} position${stockPositions === 1 ? "" : "s"} updated.`
-              : "No Open Positions in this query — add that section for Holdings & value.";
+          let posNote = hasOpenPositions
+            ? `${stockPositions} position${stockPositions === 1 ? "" : "s"} updated.`
+            : "No Open Positions in this query — add that section for Holdings & value.";
           if (navDays > 0) posNote += ` ${navDays} days of NAV history.`;
           if (expiry.closed > 0) {
             posNote += ` Closed ${expiry.closed} expired option${expiry.closed === 1 ? "" : "s"}.`;
@@ -1597,6 +1801,13 @@ export const useStore = create<StoreState>()(
             });
           }
         } catch (err) {
+          if (
+            epoch !== storeEpoch ||
+            controller.signal.aborted ||
+            !get().ibkrConnections.some((c) => c.id === id)
+          ) {
+            return;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           patch({ status: "error", error: msg });
           pushToast({
@@ -1605,6 +1816,10 @@ export const useStore = create<StoreState>()(
             title: `${conn.label}: sync failed`,
             body: msg,
           });
+        } finally {
+          if (activeSyncControllers.get(id) === controller) {
+            activeSyncControllers.delete(id);
+          }
         }
       },
 
@@ -1642,7 +1857,7 @@ export const useStore = create<StoreState>()(
     }),
     {
       name: "picofolio:store:v1",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeLocalStorage),
       // Persist trades + setups + price cache + IBKR credentials.
       // Persisting trades is what lets the demo seed stay cleared after a
       // real import survives a reload, and what keeps manual / synced
@@ -1707,9 +1922,12 @@ export const useStore = create<StoreState>()(
             c.error = null;
           }
         }
-        // Repair price entries an older build persisted as "loading" — they
-        // would otherwise never refetch (see partialize note).
+        // Repair price/option entries an older build persisted as "loading" —
+        // they would otherwise never refetch (see partialize note).
         for (const e of Object.values(state.prices)) {
+          if (e.status === "loading") e.status = "idle";
+        }
+        for (const e of Object.values(state.optionPrices)) {
           if (e.status === "loading") e.status = "idle";
         }
       },

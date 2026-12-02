@@ -222,4 +222,73 @@ describe("parseFlexXml trade grouping", () => {
     );
     expect(r.trades.map((t) => t.side).sort()).toEqual(["LONG", "SHORT"]);
   });
+
+  it("splits a position reversal into a closed trade and a new opposite-side trade", () => {
+    const r = parseFlexXml(
+      xml(
+        row("10", "U1", "BUY", 100, 50, "20260101", "O") +
+          row("11", "U1", "SELL", 200, 60, "20260102", "C;O") +
+          row("12", "U1", "BUY", 100, 55, "20260103", "C"),
+      ),
+    );
+    expect(r.trades).toHaveLength(2);
+    expect(r.trades[0]).toMatchObject({ side: "LONG" });
+    expect(r.trades[0]!.executions.map((e) => [e.action, e.qty])).toEqual([
+      ["BUY", 100],
+      ["SELL", 100],
+    ]);
+    expect(r.trades[1]).toMatchObject({ side: "SHORT" });
+    expect(r.trades[1]!.executions.map((e) => [e.action, e.qty])).toEqual([
+      ["SELL", 100],
+      ["BUY", 100],
+    ]);
+  });
+
+  it("handles multi-account cash, levelOfDetail dedup, GBX scaling, CASH skip, 1-to-1 flow dedup, and DOCTYPE rejection", () => {
+    expect(() => parseFlexXml(`<!DOCTYPE foo><FlexQueryResponse/>`)).toThrow(/DOCTYPE/i);
+
+    const multi = `<FlexQueryResponse><FlexStatements>
+      <FlexStatement accountId="U1">
+        <Trades>
+          <Trade tradeID="1" accountId="U1" symbol="FX" assetCategory="CASH" currency="USD" buySell="BUY" quantity="1000" tradePrice="1.10" dateTime="20260101;100000" />
+          <Trade tradeID="2" accountId="U1" symbol="BARC" assetCategory="STK" currency="GBX" listingExchange="LSE" buySell="BUY" quantity="100" tradePrice="250" ibCommission="50" dateTime="20260101;100000" levelOfDetail="EXECUTION" />
+          <Trade tradeID="2" accountId="U1" symbol="BARC" assetCategory="STK" currency="GBX" listingExchange="LSE" buySell="BUY" quantity="100" tradePrice="250" ibCommission="50" dateTime="20260101;100000" levelOfDetail="SYMBOL_SUMMARY" />
+        </Trades>
+        <OpenPositions>
+          <OpenPosition accountId="U1" symbol="BARC" assetCategory="STK" currency="GBX" listingExchange="LSE" position="100" costBasisPrice="250" markPrice="260" levelOfDetail="SUMMARY" />
+          <OpenPosition accountId="U1" symbol="BARC" assetCategory="STK" currency="GBX" listingExchange="LSE" position="100" costBasisPrice="250" markPrice="260" levelOfDetail="LOT" />
+        </OpenPositions>
+        <CashReport>
+          <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" endingCash="5000" />
+          <CashReportCurrency accountId="U2" currency="BASE_SUMMARY" endingCash="20000" />
+        </CashReport>
+        <CashTransactions>
+          <CashTransaction accountId="U1" type="Deposits/Withdrawals" amount="5000" currency="USD" fxRateToBase="1" reportDate="20260512" transactionID="d1" />
+          <CashTransaction accountId="U1" type="Deposits/Withdrawals" amount="5000" currency="USD" fxRateToBase="1" reportDate="20260513" transactionID="d2" />
+        </CashTransactions>
+        <Transfers>
+          <Transfer accountId="U1" type="INTERNAL" direction="IN" assetCategory="CASH" cashTransfer="5000" currency="USD" fxRateToBase="1" reportDate="20260512" transactionID="t1" />
+        </Transfers>
+      </FlexStatement>
+    </FlexStatements></FlexQueryResponse>`;
+    const r = parseFlexXml(multi);
+    // CASH trade skipped, SYMBOL_SUMMARY skipped, GBX normalized ÷100 to GBP, maker rebate negative fee
+    expect(r.trades).toHaveLength(1);
+    expect(r.trades[0]!.symbol).toBe("BARC.L");
+    expect(r.trades[0]!.currency).toBe("GBP");
+    expect(r.trades[0]!.executions[0]!.priceCents).toBe(250);
+    expect(r.trades[0]!.executions[0]!.feeCents).toBe(-50);
+    // LOT skipped when SUMMARY is present
+    expect(r.positions).toHaveLength(1);
+    expect(r.positions[0]!.currency).toBe("GBP");
+    expect(r.positions[0]!.avgCostCents).toBe(250);
+    expect(r.positions[0]!.markPriceCents).toBe(260);
+    // Per-account cash preserved
+    expect(r.cashByAccount["U1"]).toBe(500000);
+    expect(r.cashByAccount["U2"]).toBe(2000000);
+    expect(r.cashCents).toBe(2500000);
+    // 1-to-1 transfer dedup: only ONE of the two $5,000 deposits is dropped
+    expect(r.cashFlows).toHaveLength(2);
+    expect(r.cashFlows.map((f) => f.kind).sort()).toEqual(["deposit", "transfer"]);
+  });
 });

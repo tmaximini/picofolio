@@ -63,6 +63,8 @@ export function SymbolChartModal({ symbol, name, dayPct, onClose }: SymbolChartM
             <iframe
               title={`TradingView ${symbol}`}
               src={tradingViewEmbedUrl(tv, { interval: "D" })}
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              referrerPolicy="no-referrer"
               allowFullScreen
             />
           </div>

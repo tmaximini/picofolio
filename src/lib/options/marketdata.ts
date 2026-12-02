@@ -54,8 +54,14 @@ async function request(
 
   let res: Response;
   try {
+    const signal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(15_000)
+        : undefined;
     res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
     });
   } catch (err) {
     throw new OptionsFetchError(
@@ -106,27 +112,37 @@ export const marketDataProvider: OptionsPriceProvider = {
     if (markCents == null) {
       throw new OptionsNotFoundError();
     }
+    const ts = json.updated?.[0];
+    const time =
+      ts != null && Number.isFinite(ts)
+        ? new Date(ts * 1000).toISOString().slice(0, 10)
+        : undefined;
     return {
       markCents,
       bidCents: dollarsToCents(json.bid?.[0]),
       askCents: dollarsToCents(json.ask?.[0]),
       lastCents: dollarsToCents(json.last?.[0]),
-      time: json.updated?.[0] != null ? new Date(json.updated[0] * 1000).toISOString().slice(0, 10) : undefined,
+      time,
     } satisfies OptionQuote;
   },
 
   async getHistory(occSymbol, token, from, to) {
     const osi = toOsiSymbol(occSymbol);
     const json = await request(osi, token, { from, to });
-    const updated = json.updated ?? [];
-    const out: PricePoint[] = [];
+    const updated = Array.isArray(json.updated) ? json.updated : [];
+    const byDate = new Map<string, number>();
     for (let i = 0; i < updated.length; i++) {
       const mark = json.mid?.[i] ?? json.last?.[i];
       if (mark == null || !Number.isFinite(mark)) continue;
       const ts = updated[i];
-      if (ts == null) continue;
-      out.push({ time: new Date(ts * 1000).toISOString().slice(0, 10), value: mark });
+      if (ts == null || !Number.isFinite(ts)) continue;
+      const d = new Date(ts * 1000);
+      if (Number.isNaN(d.getTime())) continue;
+      byDate.set(d.toISOString().slice(0, 10), mark);
     }
+    const out: PricePoint[] = [...byDate.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([time, value]) => ({ time, value }));
     if (out.length === 0) {
       throw new OptionsNotFoundError();
     }

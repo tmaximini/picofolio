@@ -41,6 +41,8 @@ export type Account = {
 /** Which lens an account leads with. Advisory only — see `Account.primaryUse`. */
 export type AccountUse = "trading" | "investing" | "mixed";
 
+import type { Market } from "./trades";
+
 export type Holding = {
   symbol: string;
   name: string;
@@ -51,6 +53,9 @@ export type Holding = {
   /** Broker's last mark price per unit, in cents. Fallback for instruments
    *  with no live Yahoo source (options, futures). Optional. */
   lastPriceCents?: number;
+  /** Asset category from broker (e.g. STOCK, OPTION, FUTURE). Prevents
+   *  futures like `ES` from colliding with Yahoo stock tickers. */
+  market?: Market;
   source?: "demo" | "manual" | "ibkr";
   /** ISO 4217 currency the position's prices are denominated in. Absent =
    *  USD, or inferred from the Yahoo quote currency for manual holdings. */

@@ -59,7 +59,8 @@ export function MarketDataCard() {
             </a>{" "}
             token marks your open option positions to market — live mark and a
             price-history chart. Equities, closed option trades, and everything
-            else work without it. The token never leaves this browser.
+            else work without it. Stored locally in your browser and sent only
+            through Picofolio's stateless relay to fetch quotes.
           </div>
         </div>
       </div>

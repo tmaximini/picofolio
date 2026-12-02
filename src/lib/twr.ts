@@ -4,9 +4,12 @@
  * as performance. This is how IBKR reports returns; a plain value change
  * would count a withdrawal as a loss.
  *
- * A flow dated on day t (or on a day between two series points) is treated
- * as landing at the end of the next series day:
- *   r_t = (V_t − F_t) / V_{t−1} − 1
+ * Uses start-of-day exposure for inflows (deposits) and end-of-day for
+ * outflows (withdrawals):
+ *   pnl_t = V_t − V_{t−1} − F_t
+ *   r_t   = pnl_t / (V_{t−1} + max(0, F_t))
+ * This prevents large deposits into small accounts from blowing up or
+ * flipping the cumulative growth index negative.
  */
 
 export type ValuePoint = { time: string; valueCents: number };
@@ -21,14 +24,17 @@ export type DailyReturn = {
   pnlCents: number;
 };
 
-/** Daily flow-adjusted returns over a value series (zero/negative values skipped). */
+/** Daily flow-adjusted returns over a value series (leading non-positive
+ *  pre-funding days skipped). */
 export function dailyReturns(series: ValuePoint[], flows: CashFlow[] = []): DailyReturn[] {
-  const pts = series.filter((p) => p.valueCents > 0);
+  const firstPos = series.findIndex((p) => p.valueCents > 0);
+  if (firstPos === -1) return [];
+  const pts = series.slice(firstPos);
   const sortedFlows = [...flows].sort((a, b) => a.time.localeCompare(b.time));
   const out: DailyReturn[] = [];
   let f = 0;
-  // Flows on or before the first point predate the series — they're already in V_0.
-  while (f < sortedFlows.length && sortedFlows[f]!.time <= (pts[0]?.time ?? "")) f++;
+  // Flows on or before the first positive point predate the series — already in V_0.
+  while (f < sortedFlows.length && sortedFlows[f]!.time <= pts[0]!.time) f++;
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1]!;
     const cur = pts[i]!;
@@ -37,19 +43,26 @@ export function dailyReturns(series: ValuePoint[], flows: CashFlow[] = []): Dail
       flow += sortedFlows[f]!.valueCents;
       f++;
     }
+    const denom = prev.valueCents + Math.max(0, flow);
+    if (denom <= 0) continue;
+    const pnlCents = cur.valueCents - prev.valueCents - flow;
+    // Clamp at -100% so a pathological flow mismatch can never flip the
+    // chained growth index negative and invert every future day's return.
+    const r = Math.max(-1, pnlCents / denom);
     out.push({
       time: cur.time,
-      r: (cur.valueCents - flow) / prev.valueCents - 1,
-      pnlCents: cur.valueCents - prev.valueCents - flow,
+      r,
+      pnlCents,
     });
   }
   return out;
 }
 
-/** Cumulative growth index (1 = start) aligned to the series' positive points. */
+/** Cumulative growth index (1 = start) aligned to the series' active points. */
 export function growthIndex(series: ValuePoint[], flows: CashFlow[] = []): { time: string; index: number }[] {
-  const pts = series.filter((p) => p.valueCents > 0);
-  if (pts.length === 0) return [];
+  const firstPos = series.findIndex((p) => p.valueCents > 0);
+  if (firstPos === -1) return [];
+  const pts = series.slice(firstPos);
   const out = [{ time: pts[0]!.time, index: 1 }];
   let idx = 1;
   for (const d of dailyReturns(pts, flows)) {
