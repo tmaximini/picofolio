@@ -168,7 +168,20 @@ export function Watchlist({ onNewTrade }: WatchlistProps) {
                   {COLUMNS.map((c) => {
                     const active = sort && c.key === sort.key;
                     return (
-                      <th key={c.label} className={c.num ? "num" : undefined} title={c.title}>
+                      <th
+                        key={c.label}
+                        className={c.num ? "num" : undefined}
+                        title={c.title}
+                        aria-sort={
+                          active
+                            ? sort.dir === 1
+                              ? "ascending"
+                              : "descending"
+                            : c.key
+                              ? "none"
+                              : undefined
+                        }
+                      >
                         {c.key ? (
                           <button
                             type="button"

@@ -1,5 +1,5 @@
 import { ArrowRight, Bookmark, Plus, RefreshCw, Search, Terminal } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Note } from "@/lib/notes";
 import { useHoldings, useNotes, useTrades } from "@/store/selectors";
@@ -32,7 +32,7 @@ const NAV_TARGETS: ReadonlyArray<{ path: string; label: string; shortcut?: strin
   { path: "/holdings", label: "Go to Holdings", shortcut: "g h" },
   { path: "/watchlist", label: "Go to Watchlist", shortcut: "g w" },
   { path: "/review", label: "Go to Trade review", shortcut: "g r" },
-  { path: "/performance", label: "Go to Performance" },
+  { path: "/performance", label: "Go to Performance", shortcut: "g p" },
   { path: "/settings", label: "Go to Settings", shortcut: "g s" },
 ];
 
@@ -169,6 +169,22 @@ export function CommandPalette({
     setActiveIdx(0);
   }, [query]);
 
+  const pick = useCallback(
+    (r: Result) => {
+      if (r.kind === "symbol" || r.kind === "create") {
+        onPickSymbol(r.symbol);
+      } else if (r.kind === "action") {
+        onAction(r.id);
+      } else if (r.kind === "note") {
+        onEditNote(r.note);
+      } else {
+        onPickNav(r.path);
+      }
+      onClose();
+    },
+    [onPickSymbol, onAction, onEditNote, onPickNav, onClose],
+  );
+
   // Esc / Up / Down / Enter
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -189,11 +205,15 @@ export function CommandPalette({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [results, activeIdx, onClose]);
+  }, [results, activeIdx, onClose, pick]);
 
-  // Auto-focus + scroll active item into view
+  // Auto-focus + restore focus on close + scroll active item into view
   useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
+    return () => {
+      if (prev && prev.isConnected) prev.focus();
+    };
   }, []);
   useEffect(() => {
     const list = listRef.current;
@@ -202,19 +222,6 @@ export function CommandPalette({
     el?.scrollIntoView({ block: "nearest" });
   }, [activeIdx]);
 
-  const pick = (r: Result) => {
-    if (r.kind === "symbol" || r.kind === "create") {
-      onPickSymbol(r.symbol);
-    } else if (r.kind === "action") {
-      onAction(r.id);
-    } else if (r.kind === "note") {
-      onEditNote(r.note);
-    } else {
-      onPickNav(r.path);
-    }
-    onClose();
-  };
-
   return createPortal(
     <div className="cmdBackdrop" onClick={onClose}>
       <div
@@ -222,6 +229,7 @@ export function CommandPalette({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
+        aria-label="Command palette"
       >
         <div className="cmdPalette__inputRow">
           <Search size={15} strokeWidth={1.75} />

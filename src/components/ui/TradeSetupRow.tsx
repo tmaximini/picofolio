@@ -65,6 +65,7 @@ export function TradeSetupRow({
             type="button"
             className="setupRow__iconBtn"
             title="Edit setup"
+            aria-label="Edit setup"
             onClick={onEdit}
           >
             <Pencil size={12} strokeWidth={1.75} />
@@ -75,6 +76,7 @@ export function TradeSetupRow({
             type="button"
             className="setupRow__iconBtn"
             title="Convert to trade"
+            aria-label="Convert setup to trade"
             onClick={onConvert}
           >
             <RefreshCw size={12} strokeWidth={1.75} />
@@ -84,6 +86,7 @@ export function TradeSetupRow({
           type="button"
           className="setupRow__iconBtn"
           title="Delete setup"
+          aria-label="Delete setup"
           onClick={() => deleteSetup(setup.id)}
         >
           <X size={12} strokeWidth={1.75} />

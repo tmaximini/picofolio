@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Plus, Search } from "lucide-react";
 import { searchYahoo, type YahooSearchHit } from "@/lib/yahoo";
 
@@ -24,6 +24,14 @@ export const SymbolSearch = forwardRef<HTMLInputElement, SymbolSearchProps>(
     const [active, setActive] = useState(0);
     const [open, setOpen] = useState(false);
     const ticket = useRef(0);
+    const blurTimer = useRef<number | null>(null);
+    const listboxId = useId();
+
+    useEffect(() => {
+      return () => {
+        if (blurTimer.current != null) window.clearTimeout(blurTimer.current);
+      };
+    }, []);
 
     useEffect(() => {
       const query = q.trim();
@@ -44,7 +52,10 @@ export const SymbolSearch = forwardRef<HTMLInputElement, SymbolSearchProps>(
           if (ticket.current === t) setHits([]);
         }
       }, DEBOUNCE_MS);
-      return () => window.clearTimeout(timer);
+      return () => {
+        ticket.current++;
+        window.clearTimeout(timer);
+      };
     }, [q]);
 
     const pick = (hit: { symbol: string; name?: string }) => {
@@ -80,11 +91,18 @@ export const SymbolSearch = forwardRef<HTMLInputElement, SymbolSearchProps>(
         <input
           ref={ref}
           className="symSearch__input"
+          role="combobox"
+          aria-expanded={open && hits.length > 0}
+          aria-controls={listboxId}
+          aria-activedescendant={open && hits[active] ? `${listboxId}-${active}` : undefined}
+          aria-autocomplete="list"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKeyDown}
           onFocus={() => hits.length > 0 && setOpen(true)}
-          onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+          onBlur={() => {
+            blurTimer.current = window.setTimeout(() => setOpen(false), 120);
+          }}
           placeholder={placeholder}
           spellCheck={false}
           autoComplete="off"
@@ -92,12 +110,13 @@ export const SymbolSearch = forwardRef<HTMLInputElement, SymbolSearchProps>(
         />
         <span className="kbd symSearch__kbd">/</span>
         {open && hits.length > 0 && (
-          <ul className="symSearch__menu" role="listbox">
+          <ul id={listboxId} className="symSearch__menu" role="listbox">
             {hits.map((h, i) => {
               const added = existing?.has(h.symbol.toUpperCase());
               return (
                 <li
                   key={h.symbol}
+                  id={`${listboxId}-${i}`}
                   role="option"
                   aria-selected={i === active}
                   className={i === active ? "symSearch__hit symSearch__hit--on" : "symSearch__hit"}

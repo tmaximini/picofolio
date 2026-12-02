@@ -75,13 +75,26 @@ export function SortableTable<T>({
                     data-col={header.column.id}
                     className={meta?.align === "right" ? "num" : undefined}
                     style={sortable ? { cursor: "pointer", userSelect: "none" } : undefined}
+                    tabIndex={sortable ? 0 : undefined}
                     onClick={sortable ? header.column.getToggleSortingHandler() : undefined}
+                    onKeyDown={
+                      sortable
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              header.column.toggleSorting();
+                            }
+                          }
+                        : undefined
+                    }
                     aria-sort={
                       sorted === "asc"
                         ? "ascending"
                         : sorted === "desc"
                           ? "descending"
-                          : undefined
+                          : sortable
+                            ? "none"
+                            : undefined
                     }
                   >
                     {flexRender(header.column.columnDef.header, header.getContext())}

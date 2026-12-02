@@ -1,11 +1,13 @@
 /**
- * Tiny hotkey hook. Supports:
+ * Centralized hotkey hook. Supports:
  *  - Single-key bindings ("n", "?", "/")
  *  - Linear-style `g`-prefix chords ("g j", "g h")
  *  - Modifier combos ("cmd+r", "ctrl+k")
  *
- * Bindings are global. Inputs/textareas are skipped unless the binding
- * has a modifier — typing "n" in a notes field should not open New Trade.
+ * All mounted `useHotkeys()` calls share one document listener and chord
+ * state, so chords (e.g. `g o`) always beat single-key bindings (`o`) across
+ * components. Inputs/textareas, open modal dialogs, and focused interactive
+ * controls (for Enter/Space) are skipped safely.
  */
 
 import { useEffect } from "react";
@@ -27,6 +29,17 @@ function isEditableTarget(el: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
+function isInteractiveControl(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return Boolean(
+    el.closest('button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]'),
+  );
+}
+
+function isModalOpen(): boolean {
+  return document.querySelector('[role="dialog"][aria-modal="true"]') != null;
+}
+
 function normalizeCombo(combo: string): string {
   return combo.toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -41,63 +54,97 @@ function eventToCombo(e: KeyboardEvent): string {
   return parts.join("+");
 }
 
+// Single shared registry + chord state across all active useHotkeys() callers.
+const registry = new Set<BindingSpec[]>();
+let chordPrefix: string | null = null;
+let chordTimer: number | null = null;
+let listenerAttached = false;
+
+function cancelChord() {
+  chordPrefix = null;
+  if (chordTimer != null) {
+    window.clearTimeout(chordTimer);
+    chordTimer = null;
+  }
+}
+
+function allBindings(): BindingSpec[] {
+  const out: BindingSpec[] = [];
+  for (const list of registry) out.push(...list);
+  return out;
+}
+
+function onGlobalKeyDown(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+
+  const combo = eventToCombo(e);
+  const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
+  const inEditable = isEditableTarget(e.target);
+
+  if (inEditable && !hasModifier) return;
+  // Don't fire background page hotkeys (e.g. `x`, `n`, `1-9`, `g o`) while a
+  // modal dialog is open; modifier combos (e.g. ⌘K) still pass through.
+  if (!hasModifier && isModalOpen()) {
+    cancelChord();
+    return;
+  }
+
+  const key = e.key.toLowerCase();
+  // Never hijack Enter/Space on focused buttons, links, tabs, or disclosures.
+  if (!hasModifier && (key === "enter" || key === " ") && isInteractiveControl(e.target)) {
+    cancelChord();
+    return;
+  }
+
+  const bindings = allBindings();
+
+  // Pending chord wins over single-key bindings — "g o" must beat a lone "o".
+  if (chordPrefix && !hasModifier) {
+    // Ignore bare modifier keys pressed mid-chord.
+    if (key === "shift" || key === "control" || key === "meta" || key === "alt") return;
+    const sequence = `${chordPrefix} ${key}`;
+    cancelChord();
+    for (const b of bindings) {
+      if (normalizeCombo(b.combo) === sequence) {
+        e.preventDefault();
+        b.handler(e);
+        return;
+      }
+    }
+  }
+
+  // Exact combo match
+  for (const b of bindings) {
+    if (normalizeCombo(b.combo) === combo) {
+      e.preventDefault();
+      b.handler(e);
+      cancelChord();
+      return;
+    }
+  }
+
+  // Single-key chord starter?
+  if (!hasModifier && bindings.some((b) => normalizeCombo(b.combo).startsWith(`${key} `))) {
+    chordPrefix = key;
+    chordTimer = window.setTimeout(cancelChord, CHORD_TIMEOUT);
+  }
+}
+
 export function useHotkeys(bindings: BindingSpec[]) {
   useEffect(() => {
-    let chordPrefix: string | null = null;
-    let chordTimer: number | null = null;
-
-    const cancelChord = () => {
-      chordPrefix = null;
-      if (chordTimer != null) {
-        window.clearTimeout(chordTimer);
-        chordTimer = null;
-      }
-    };
-
-    const onKey = (e: KeyboardEvent) => {
-      const combo = eventToCombo(e);
-      const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
-      const inEditable = isEditableTarget(e.target);
-
-      if (inEditable && !hasModifier) return;
-
-      // Pending chord wins over single-key bindings — "g s" must beat a
-      // lone "s". On a miss the chord is cancelled and the key falls
-      // through to normal matching.
-      if (chordPrefix && !hasModifier) {
-        const sequence = `${chordPrefix} ${e.key.toLowerCase()}`;
-        cancelChord();
-        for (const b of bindings) {
-          if (normalizeCombo(b.combo) === sequence) {
-            e.preventDefault();
-            b.handler(e);
-            return;
-          }
-        }
-      }
-
-      // Combo match
-      for (const b of bindings) {
-        if (normalizeCombo(b.combo) === combo) {
-          e.preventDefault();
-          b.handler(e);
-          cancelChord();
-          return;
-        }
-      }
-
-      // Single-key chord starter?
-      const key = e.key.toLowerCase();
-      if (!hasModifier && bindings.some((b) => normalizeCombo(b.combo).startsWith(`${key} `))) {
-        chordPrefix = key;
-        chordTimer = window.setTimeout(cancelChord, CHORD_TIMEOUT);
-      }
-    };
-
-    document.addEventListener("keydown", onKey);
+    if (bindings.length === 0) return;
+    registry.add(bindings);
+    if (!listenerAttached) {
+      document.addEventListener("keydown", onGlobalKeyDown);
+      listenerAttached = true;
+    }
     return () => {
-      document.removeEventListener("keydown", onKey);
-      cancelChord();
+      registry.delete(bindings);
+      if (registry.size === 0 && listenerAttached) {
+        document.removeEventListener("keydown", onGlobalKeyDown);
+        listenerAttached = false;
+        cancelChord();
+      }
     };
   }, [bindings]);
 }

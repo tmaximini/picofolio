@@ -57,7 +57,7 @@ export function Sidebar({
 
       {header && <div className="sidebar__header">{header}</div>}
 
-      <nav className="nav">
+      <nav className="nav" aria-label="Primary navigation">
         {sections.map((section, i) => (
           <Fragment key={section.label ?? `section-${i}`}>
             {section.label ? (
@@ -91,6 +91,7 @@ function NavButton({
       type="button"
       onClick={() => onSelect(item.id)}
       className={item.id === active ? "nav__item nav__item--active" : "nav__item"}
+      aria-current={item.id === active ? "page" : undefined}
     >
       {item.icon && <span className="nav__icon">{item.icon}</span>}
       <span className="nav__label">{item.label}</span>

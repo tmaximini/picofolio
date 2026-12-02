@@ -44,6 +44,10 @@
   color: var(--text-tertiary);
 }
 
+.cmdPalette__inputRow:focus-within {
+  border-bottom-color: var(--border-focus);
+}
+
 .cmdPalette__input {
   width: 100%;
   background: transparent;
