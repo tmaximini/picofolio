@@ -80,7 +80,8 @@ function Meta({ deltaCents, valueCents, caption, currency }: MetaProps) {
   }
   const tone = toneOf(deltaCents);
   const Arrow = tone === "loss" ? ArrowDownRight : ArrowUpRight;
-  const pct = valueCents === 0 ? 0 : deltaCents / valueCents;
+  const start = valueCents - deltaCents;
+  const pct = start > 0 ? deltaCents / start : 0;
   return (
     <div className="heroMeta">
       <span className={`stat__delta stat__delta--${tone}`}>

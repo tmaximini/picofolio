@@ -308,18 +308,16 @@ function WeekRow({
 }) {
   const currency = useScopeCurrency();
   let pnlCents = 0;
+  let capitalCents = 0;
   let wins = 0;
   let losses = 0;
-  let entryWeightedPctSum = 0;
-  let countsWithPct = 0;
   for (const d of week.days) {
     const s = tradesByDay.get(d.dateKey);
     if (s) {
       pnlCents += s.pnlCents;
+      capitalCents += s.capitalCents;
       wins += s.wins;
       losses += s.losses;
-      entryWeightedPctSum += s.returnPct;
-      countsWithPct += s.count;
     }
   }
 
@@ -354,8 +352,8 @@ function WeekRow({
               {formatMoney(pnlCents, currency, true)}
             </div>
             <div className="calendarWeekSummary__return">
-              {countsWithPct > 0
-                ? formatPct(entryWeightedPctSum / countsWithPct)
+              {capitalCents > 0
+                ? formatPct(pnlCents / capitalCents)
                 : "—"}
             </div>
             <div className="calendarWeekSummary__counts">

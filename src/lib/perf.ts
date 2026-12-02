@@ -64,17 +64,38 @@ export function computePctSeries(
   const firstReal = sliced.findIndex((p) => p.valueCents > 0);
   if (firstReal === -1) return [];
   const kept = sliced.slice(firstReal);
-  const base = kept[0]!.valueCents;
-  const index = growthIndex(kept, flows);
-  const pct: PctPoint[] = kept
-    .filter((p) => p.valueCents > 0)
-    .map((p, i) => ({
-      time: p.time,
-      value: (index[i]!.index - 1) * 100,
-      valueCents: p.valueCents,
+
+  // Anchor on the last positive point strictly before `cutoff` when one
+  // exists (e.g. Dec 31 for YTD) so the first session in the window keeps
+  // its return and agrees with periodReturns() / monthly heatmap.
+  let anchorBefore: ValuePoint | null = null;
+  if (range !== "All") {
+    for (let i = series.length - 1; i >= 0; i--) {
+      const p = series[i]!;
+      if (p.time < cutoff && p.valueCents > 0) {
+        anchorBefore = p;
+        break;
+      }
+    }
+  }
+
+  const windowSeries = anchorBefore ? [anchorBefore, ...kept] : kept;
+  const valueByTime = new Map(windowSeries.map((p) => [p.time, p.valueCents]));
+  const index = growthIndex(windowSeries, flows);
+  const pct: PctPoint[] = index
+    .filter((pt) => !anchorBefore || pt.time >= cutoff)
+    .map((pt) => ({
+      time: pt.time,
+      value: (pt.index - 1) * 100,
+      valueCents: valueByTime.get(pt.time) ?? 0,
     }));
+
   if (kept[0]!.time > cutoff) {
-    pct.unshift({ time: cutoff, value: 0, valueCents: base });
+    pct.unshift({
+      time: cutoff,
+      value: 0,
+      valueCents: anchorBefore ? anchorBefore.valueCents : kept[0]!.valueCents,
+    });
   }
   return pct;
 }

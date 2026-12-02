@@ -25,4 +25,15 @@ describe("time-weighted returns", () => {
     const flows = [p("2026-01-01", 999), p("2026-01-03", 50)]; // weekend deposit
     expect(dailyReturns(series, flows)[0]!.r).toBeCloseTo(0);
   });
+
+  it("handles a large deposit into a small account without blowing up or flipping negative", () => {
+    // $100 account receives a $100,000 deposit and falls 1% on the combined $100,100.
+    const series = [p("2026-01-01", 100), p("2026-01-02", 99099), p("2026-01-03", 100089.99)];
+    const flows = [p("2026-01-02", 100000)];
+    const days = dailyReturns(series, flows);
+    expect(days[0]!.r).toBeCloseTo(-0.01, 4);
+    const idx = growthIndex(series, flows);
+    expect(idx.every((pt) => pt.index > 0)).toBe(true);
+    expect(idx.at(-1)!.index).toBeCloseTo(0.99 * 1.01, 4);
+  });
 });

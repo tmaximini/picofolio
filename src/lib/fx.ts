@@ -39,7 +39,7 @@ export const MINOR_UNIT_CURRENCIES: Record<string, string> = {
 const FX_ALIASES: Record<string, string> = { CNH: "CNY" };
 
 function fxCurrency(c: string): string {
-  return FX_ALIASES[c] ?? c;
+  return Object.hasOwn(FX_ALIASES, c) ? FX_ALIASES[c]! : c;
 }
 
 export function fxPairSymbol(from: string, to: string): string {
@@ -121,10 +121,15 @@ export function fxPairsNeeded(
     }
   };
   for (const h of holdings) {
-    need(holdingCurrencyOf(h, prices), baseOf.get(h.accountId) ?? "USD");
+    const cur = holdingCurrencyOf(h, prices);
+    need(cur, baseOf.get(h.accountId) ?? "USD");
+    // Consolidated ALL view converts holdings directly into portfolioBase.
+    need(cur, portfolioBase);
   }
   for (const t of trades) {
-    need(t.currency ?? "USD", baseOf.get(t.accountId) ?? "USD");
+    const cur = t.currency ?? "USD";
+    need(cur, baseOf.get(t.accountId) ?? "USD");
+    need(cur, portfolioBase);
   }
   for (const base of baseOf.values()) {
     need(base, portfolioBase);

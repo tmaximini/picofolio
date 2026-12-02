@@ -60,8 +60,10 @@ export function deriveTotals(trade: Trade): TradeTotals {
 
   let openingQty = 0;
   let openingNotionalCents = 0;
+  let openingFeeCents = 0;
   let closingQty = 0;
   let closingNotionalCents = 0;
+  let closingFeeCents = 0;
   let feeCents = 0;
   let firstOpeningAt: string | null = null;
   let lastClosingAt: string | null = null;
@@ -72,10 +74,12 @@ export function deriveTotals(trade: Trade): TradeTotals {
     if (ex.action === openingAction) {
       openingQty += ex.qty;
       openingNotionalCents += notional;
+      openingFeeCents += ex.feeCents;
       if (firstOpeningAt == null || ex.at < firstOpeningAt) firstOpeningAt = ex.at;
     } else {
       closingQty += ex.qty;
       closingNotionalCents += notional;
+      closingFeeCents += ex.feeCents;
       if (lastClosingAt == null || ex.at > lastClosingAt) lastClosingAt = ex.at;
     }
   }
@@ -90,15 +94,28 @@ export function deriveTotals(trade: Trade): TradeTotals {
   const avgEntryCents = openingQty > 0 ? Math.round(openingNotionalCents / openingQty) : null;
   const avgExitCents = closingQty > 0 ? Math.round(closingNotionalCents / closingQty) : null;
 
-  // Cost basis of the matched (closed) portion only — open shares don't count
-  // toward realized P/L.
-  const matchedEntryCents = avgEntryCents != null ? matchedQty * avgEntryCents * mult : 0;
-  const matchedExitCents = avgExitCents != null ? matchedQty * avgExitCents * mult : 0;
+  // Cost basis & proceeds of the matched (closed) portion computed from exact
+  // notionals (never from rounded per-share averages, which drifts by up to
+  // $0.50 × qty × mult). Rounded to integer cents for fractional shares.
+  const matchedEntryCents =
+    matchedQty > 0 && openingQty > 0
+      ? Math.round(openingNotionalCents * (matchedQty / openingQty) * mult)
+      : 0;
+  const matchedExitCents =
+    matchedQty > 0 && closingQty > 0
+      ? Math.round(closingNotionalCents * (matchedQty / closingQty) * mult)
+      : 0;
 
   let returnCents = 0;
   if (matchedQty > 0) {
     const sideSign = trade.side === "LONG" ? 1 : -1;
-    returnCents = sideSign * (matchedExitCents - matchedEntryCents) - feeCents;
+    // On partial closes, allocate opening fees proportionally to the closed slice;
+    // once fully closed, all fees apply.
+    const matchedFeeCents =
+      positionQty > 0 && openingQty > 0
+        ? Math.round(openingFeeCents * (matchedQty / openingQty) + closingFeeCents)
+        : feeCents;
+    returnCents = sideSign * (matchedExitCents - matchedEntryCents) - matchedFeeCents;
   }
 
   const returnPct =
@@ -128,13 +145,13 @@ export function deriveTotals(trade: Trade): TradeTotals {
   }
 
   let status: TradeStatus;
-  if (positionQty > 0) status = "OPEN";
+  if (trade.executions.length === 0 || positionQty > 0) status = "OPEN";
   else if (returnCents > 0) status = "WIN";
   else status = "LOSS";
 
   return {
-    entryTotalCents: openingNotionalCents * mult,
-    exitTotalCents: closingNotionalCents * mult,
+    entryTotalCents: Math.round(openingNotionalCents * mult),
+    exitTotalCents: Math.round(closingNotionalCents * mult),
     feeCents,
     returnCents,
     returnPct,
