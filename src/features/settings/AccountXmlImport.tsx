@@ -20,10 +20,16 @@ export function AccountXmlImport({ accountId, accountName }: { accountId: string
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+const MAX_XML_BYTES = 20 * 1024 * 1024; // 20 MB guard against accidental huge files
+
   const stageFile = async (file: File) => {
     setError(null);
     if (!/\.(xml|txt)$/i.test(file.name) && !file.type.includes("xml")) {
       setError(`"${file.name}" isn't an XML file.`);
+      return;
+    }
+    if (file.size > MAX_XML_BYTES) {
+      setError(`"${file.name}" is larger than 20 MB.`);
       return;
     }
     try {

@@ -94,6 +94,8 @@ export function HoldingChartModal({ holding, onClose }: HoldingChartModalProps) 
               title={`TradingView ${sym}`}
               src={url}
               style={{ width: "100%", height: "100%", border: 0, display: "block" }}
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              referrerPolicy="no-referrer"
               allowFullScreen
             />
           </div>

@@ -62,20 +62,59 @@ describe("worker proxy", () => {
     expect(new URL(String(f.mock.calls[1]![0])).searchParams.getAll("t")).toEqual(["new"]);
   });
 
-  it("only reaches allow-listed upstream paths", async () => {
+  it("only reaches allow-listed upstream paths (including encoded traversal)", async () => {
     const f = mockUpstream();
     for (const p of [
       "/api/ibkr/flex/../../../etc",
       "/api/ibkr/flex/%2e%2e/%2e%2e/admin",
       "/api/ibkr/flexfoo/FlexStatementService.SendRequest",
       "/api/yahoo//evil.com/x",
+      "/api/yahoo/v8/finance/chart/..%2F..%2Fadmin",
+      "/api/yahoo/v8/finance/chart/%2e%2e%2fadmin",
       "/api/marketdata/v1/user",
+      "/api/marketdata/v1/options/chains/AAPL/",
+      "/api/marketdata/v1/options/quotes/..%2F..%2F..%2Fuser/",
     ]) {
       // Either refused, or normalized out of /api/ into the static assets.
       const res = await call(p);
       expect(await res.text()).not.toBe("<ok/>");
     }
     expect(f).not.toHaveBeenCalled();
+  });
+
+  it("sets strict API security headers, downgrades HTML content-types, and scopes Authorization", async () => {
+    const f = mockUpstream(
+      new Response("<html><script>alert(1)</script></html>", {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+    );
+    const res = await call("/api/yahoo/v1/finance/search?q=x", {
+      ...SAME,
+      Authorization: "Bearer secret",
+    });
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(res.headers.get("strict-transport-security")).toContain("max-age=");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    // Authorization is NOT forwarded to Yahoo…
+    const yahooInit = f.mock.calls[0]![1] as RequestInit;
+    expect(new Headers(yahooInit.headers).get("Authorization")).toBeNull();
+
+    // …but IS forwarded to MarketData.
+    await call("/api/marketdata/v1/options/quotes/AAPL250117C00150000/", {
+      ...SAME,
+      Authorization: "Bearer md-secret",
+    });
+    const mdInit = f.mock.calls[1]![1] as RequestInit;
+    expect(new Headers(mdInit.headers).get("Authorization")).toBe("Bearer md-secret");
+
+    // Denied responses carry security headers too.
+    const denied = await call("/api/yahoo/v1/finance/search?q=x", {});
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(denied.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
   it("allows the app's real endpoints", async () => {
