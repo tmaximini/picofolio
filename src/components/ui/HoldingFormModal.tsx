@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
-import { Button, Modal } from "@/components/primitives";
+import { Button, ConfirmButton, Modal } from "@/components/primitives";
 import type { Holding } from "@/lib/mock";
 import { searchYahoo, type YahooSearchHit } from "@/lib/yahoo";
 import {
@@ -85,6 +85,7 @@ export function HoldingFormModal({ accountId, holding, onClose }: HoldingFormMod
       }
     }, SEARCH_DEBOUNCE_MS);
     return () => {
+      queryTicket.current++;
       if (debounceRef.current != null) window.clearTimeout(debounceRef.current);
     };
   }, [symbol]);
@@ -143,7 +144,6 @@ export function HoldingFormModal({ accountId, holding, onClose }: HoldingFormMod
 
   const onDelete = () => {
     if (!holding) return;
-    if (!confirm(`Remove ${holding.symbol} from this account?`)) return;
     removeHolding(accountId, holding.symbol);
     pushToast({ kind: "info", title: `${holding.symbol} removed`, duration: 2500 });
     onClose();
@@ -157,18 +157,14 @@ export function HoldingFormModal({ accountId, holding, onClose }: HoldingFormMod
       footer={
         <div className="accountForm__foot">
           {isEdit && (
-            <Button className="btn--danger" onClick={onDelete}>
+            <ConfirmButton danger confirmLabel="Remove?" onConfirm={onDelete}>
               <Trash2 size={13} strokeWidth={1.75} />
               <span>Remove</span>
-            </Button>
+            </ConfirmButton>
           )}
           <div className="accountForm__footRight">
             <Button onClick={onClose}>Cancel</Button>
-            <Button
-              onClick={onSubmit}
-              disabled={!canSave}
-              style={{ background: "var(--accent)", borderColor: "var(--accent)", color: "#fff" }}
-            >
+            <Button variant="primary" onClick={onSubmit} disabled={!canSave}>
               {isEdit ? "Save" : "Add position"}
             </Button>
           </div>
@@ -176,9 +172,10 @@ export function HoldingFormModal({ accountId, holding, onClose }: HoldingFormMod
       }
     >
       <div className="tradeForm__field">
-        <label className="tradeForm__label">Ticker</label>
+        <label className="tradeForm__label" htmlFor="holding-form-symbol">Ticker</label>
         <div className="symbolSearch__anchor">
         <input
+          id="holding-form-symbol"
           className="tradeForm__input num"
           style={{ width: "100%" }}
           value={symbol}

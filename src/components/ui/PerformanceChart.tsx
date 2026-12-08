@@ -311,6 +311,7 @@ export function PerformanceChart({
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      setTip(null);
     };
   }, [height, format, timeVisible, kind, step, currency]);
 
@@ -325,7 +326,7 @@ export function PerformanceChart({
     // {time, value}; the bars derive their tone from the value's sign.
     series.setData(data as { time: Time; value: number }[]);
     chart.timeScale().fitContent();
-  }, [data, kind]);
+  }, [data, height, format, timeVisible, kind, step, currency]);
 
   // Clamp the popover within the chart width.
   const width = containerRef.current?.clientWidth ?? 0;

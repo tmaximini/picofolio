@@ -79,6 +79,8 @@ export function RangeCalendar({ value, onSelect, onClose }: RangeCalendarProps) 
       d.setMonth(d.getMonth() + (e.key === "PageUp" ? -1 : 1));
       moveFocus(dateKeyOf(d));
     } else if (e.key === "Enter" || e.key === " ") {
+      // Let Prev/Next month nav buttons keep their native Enter/Space click.
+      if (e.target instanceof HTMLElement && e.target.closest(".rangeCal__navBtn")) return;
       e.preventDefault();
       pick(focus);
     } else if (e.key === "Escape") {

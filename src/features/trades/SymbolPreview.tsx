@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { PriceChart } from "@/components/ui";
-import { formatPct, toneOf } from "@/lib/money";
+import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import {
   tradingViewChartUrl,
   tradingViewEmbedUrl,
@@ -10,6 +10,7 @@ import {
   useHoldingDelta,
   useLatestPrice,
   useLoadPrice,
+  usePriceCurrency,
   usePricePoints,
   usePriceStatus,
 } from "@/store/selectors";
@@ -31,6 +32,7 @@ export function SymbolPreview({ symbol }: SymbolPreviewProps) {
   const status = usePriceStatus(symbol);
   const points = usePricePoints(symbol);
   const latest = useLatestPrice(symbol);
+  const currency = usePriceCurrency(symbol) ?? "USD";
   const dayDelta = useHoldingDelta(symbol, "1D");
   const weekDelta = useHoldingDelta(symbol, "1W");
   const monthDelta = useHoldingDelta(symbol, "1M");
@@ -53,7 +55,7 @@ export function SymbolPreview({ symbol }: SymbolPreviewProps) {
           <div className="symbolPreview__sym">{symbol}</div>
           <div className="symbolPreview__price">
             {latest != null
-              ? `$${latest.toFixed(2)}`
+              ? formatMoney(Math.round(latest * 100), currency)
               : status === "loading"
                 ? "Loading…"
                 : status === "error"

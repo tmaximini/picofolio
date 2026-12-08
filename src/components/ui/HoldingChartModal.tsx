@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, X } from "lucide-react";
 import type { Holding } from "@/lib/mock";
@@ -28,6 +29,21 @@ export function HoldingChartModal({ holding, onClose }: HoldingChartModalProps) 
 
   const url = tradingViewEmbedUrl(sym, { interval: "D" });
 
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (prev && prev.isConnected) prev.focus();
+    };
+  }, [onClose]);
+
   return createPortal(
     <div className="modalBackdrop" onClick={onClose}>
       <div
@@ -35,10 +51,11 @@ export function HoldingChartModal({ holding, onClose }: HoldingChartModalProps) 
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
+        aria-label={`${sym} chart`}
       >
         <div className="modal__head">
           <div className="modal__title">{sym}</div>
-          <button className="modal__close" onClick={onClose} aria-label="Close">
+          <button type="button" className="modal__close" onClick={onClose} aria-label="Close">
             <X size={16} strokeWidth={1.75} />
           </button>
         </div>

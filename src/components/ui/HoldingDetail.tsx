@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { LineChart, Pencil, Trash2 } from "lucide-react";
-import { Button, Tabs } from "@/components/primitives";
+import { Button, ConfirmButton, Tabs } from "@/components/primitives";
 import type { Holding } from "@/lib/mock";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import { sliceRange, type Range } from "@/lib/priceHistory";
@@ -245,20 +245,18 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
           >
             <Pencil size={14} strokeWidth={1.75} />
           </Button>
-          <Button
-            icon
-            className="btn--danger"
+          <ConfirmButton
+            danger
+            confirmLabel="Remove?"
             title="Remove holding"
             aria-label="Remove holding"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!confirm(`Remove ${holding.symbol} from this account?`)) return;
+            onConfirm={() => {
               removeHolding(holding.accountId, holding.symbol);
               pushToast({ kind: "info", title: `${holding.symbol} removed`, duration: 2500 });
             }}
           >
             <Trash2 size={14} strokeWidth={1.75} />
-          </Button>
+          </ConfirmButton>
         </div>
       </div>
 

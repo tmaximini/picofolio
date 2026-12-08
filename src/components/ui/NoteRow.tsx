@@ -33,6 +33,7 @@ export function NoteRow({ note, onEdit }: { note: Note; onEdit?: () => void }) {
             type="button"
             className="setupRow__iconBtn"
             title="Edit note"
+            aria-label="Edit note"
             onClick={onEdit}
           >
             <Pencil size={12} strokeWidth={1.75} />
@@ -42,6 +43,7 @@ export function NoteRow({ note, onEdit }: { note: Note; onEdit?: () => void }) {
           type="button"
           className="setupRow__iconBtn"
           title="Delete note"
+          aria-label="Delete note"
           onClick={() => deleteNote(note.id)}
         >
           <X size={12} strokeWidth={1.75} />

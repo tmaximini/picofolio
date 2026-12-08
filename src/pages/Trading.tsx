@@ -123,10 +123,7 @@ export function Trading() {
         title="Journal"
         subtitle={`${isAll ? "All accounts" : account?.name ?? "Account"} · ${labelForRange(range)}`}
         actions={
-          <Button
-            onClick={() => setNewTradeOpen(true)}
-            style={{ background: "var(--accent)", borderColor: "var(--accent)", color: "#fff" }}
-          >
+          <Button variant="primary" onClick={() => setNewTradeOpen(true)}>
             <Plus size={13} strokeWidth={2} />
             <span>New trade</span>
             <Kbd>N</Kbd>

@@ -41,6 +41,7 @@
   --text-tertiary:   #6B6D74;   /* metadata, captions */
   --text-disabled:   #44464C;
   --text-inverse:    #0C0D10;   /* on light accent */
+  --text-on-accent:  #F6EEEB;   /* warm near-white on Caravaggio red — never #FFF */
 
   /* ---------- SEMANTIC FINANCE COLORS ----------
      Restraint is the move. Two colors, sparingly used.
@@ -157,6 +158,7 @@
   --z-base:    0;
   --z-raised:  10;
   --z-sticky:  20;
+  --z-popover: 40;
   --z-overlay: 100;
   --z-modal:   200;
   --z-toast:   300;

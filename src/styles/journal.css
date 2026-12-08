@@ -749,7 +749,6 @@
 .tradeTable__noteIcon:hover,
 .tradeTable__noteIcon:focus-visible {
   color: var(--text-secondary);
-  outline: none;
 }
 /* Portaled to <body>; anchored above the icon via its rect. */
 .notePopover {
@@ -1127,11 +1126,38 @@
   z-index: var(--z-overlay);
   display: flex;
   flex-direction: column;
-  transform: translateX(100%);
-  transition: transform var(--duration-base) var(--ease-out);
+  animation: dayPanelIn var(--duration-base) var(--ease-out);
 }
-.dayPanel--open {
-  transform: translateX(0);
+@keyframes dayPanelIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.dayTradeCard {
+  width: 100%;
+  text-align: left;
+  margin-bottom: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--highlight-top);
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-3);
+  align-items: center;
+  color: var(--text-primary);
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+.dayTradeCard:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-default);
 }
 .dayPanel__head {
   display: flex;
@@ -2018,14 +2044,17 @@
   font-size: var(--text-sm);
   font-weight: 500;
   box-shadow: var(--highlight-top);
-  transition: all var(--duration-fast) var(--ease-out);
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
 .sidebarCta:hover {
   background: var(--surface-hover);
   border-color: var(--border-default);
 }
 .sidebarCta--primary { color: var(--text-primary); background: var(--accent-muted); border-color: var(--accent-muted); }
-.sidebarCta--primary:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.sidebarCta--primary:hover { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 /* Subtle shortcut hint, pushed to the trailing edge; brightens on hover. */
 .sidebarCta .kbd {
   margin-left: auto;

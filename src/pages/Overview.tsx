@@ -50,6 +50,7 @@ function ConsolidatedOverview() {
   const accounts = useAccounts();
   const setSelected = useSetSelectedAccount();
   const seedDemo = useSeedDemoData();
+  const refreshAll = useRefreshAll();
 
   // Post-"Start empty" state: no accounts at all. Offer the two ways forward
   // rather than rendering a wall of zeroed-out cards.
@@ -66,7 +67,7 @@ function ConsolidatedOverview() {
                 variant="primary"
                 onClick={() => {
                   seedDemo();
-                  window.location.reload();
+                  void refreshAll();
                 }}
               >
                 Load demo data

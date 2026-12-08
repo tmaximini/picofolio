@@ -161,7 +161,12 @@ export function Performance() {
                 <InfoTip>Largest fall in cumulative realized P&L from a high point to a later low. The percentage sizes that drop against your account value on the day of the high.</InfoTip>
               </>
             }
-              value={<span style={colorFor(-1)}>−{formatMoney(s.maxDrawdownCents, baseCurrency)}</span>}
+              value={
+                <span style={colorFor(s.maxDrawdownCents > 0 ? -1 : 0)}>
+                  {s.maxDrawdownCents > 0 ? "−" : ""}
+                  {formatMoney(s.maxDrawdownCents, baseCurrency)}
+                </span>
+              }
               delta={
                 drawdownPct != null
                   ? { value: `${formatPct(-drawdownPct)} of account`, tone: "loss" }
@@ -240,11 +245,11 @@ export function Performance() {
           />
           <Stat
             label="Avg Win"
-            value={<span style={colorFor(1)}>{formatMoney(s.avgWinCents, baseCurrency, true)}</span>}
+            value={<span style={colorFor(s.avgWinCents)}>{formatMoney(s.avgWinCents, baseCurrency, true)}</span>}
           />
           <Stat
             label="Avg Loss"
-            value={<span style={colorFor(-1)}>{formatMoney(s.avgLossCents, baseCurrency, true)}</span>}
+            value={<span style={colorFor(s.avgLossCents)}>{formatMoney(s.avgLossCents, baseCurrency, true)}</span>}
           />
           <Stat label="Trades" value={String(s.trades)} />
         </div>
@@ -268,8 +273,8 @@ export function Performance() {
               )
             }
           />
-          <Stat label="Longest Win" value={<span style={colorFor(1)}>{`${s.longestWinStreak}W`}</span>} />
-          <Stat label="Longest Loss" value={<span style={colorFor(-1)}>{`${s.longestLossStreak}L`}</span>} />
+          <Stat label="Longest Win" value={<span style={colorFor(s.longestWinStreak > 0 ? 1 : 0)}>{`${s.longestWinStreak}W`}</span>} />
+          <Stat label="Longest Loss" value={<span style={colorFor(s.longestLossStreak > 0 ? -1 : 0)}>{`${s.longestLossStreak}L`}</span>} />
           <Stat
             label={
               <>
@@ -285,13 +290,13 @@ export function Performance() {
                 Avg Up Day
                 <InfoTip>Average realized P&L on days that closed green.</InfoTip>
               </>
-            } value={<span style={colorFor(1)}>{formatMoney(s.avgUpDayCents, baseCurrency, true)}</span>} />
+            } value={<span style={colorFor(s.avgUpDayCents)}>{formatMoney(s.avgUpDayCents, baseCurrency, true)}</span>} />
           <Stat label={
               <>
                 Avg Down Day
                 <InfoTip>Average realized P&L on days that closed red.</InfoTip>
               </>
-            } value={<span style={colorFor(-1)}>{formatMoney(s.avgDownDayCents, baseCurrency, true)}</span>} />
+            } value={<span style={colorFor(s.avgDownDayCents)}>{formatMoney(s.avgDownDayCents, baseCurrency, true)}</span>} />
         </div>
       </Card>
 

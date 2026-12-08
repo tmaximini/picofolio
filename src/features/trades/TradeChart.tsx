@@ -309,26 +309,34 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
     // loaded under the hood, so zooming out (pinch / wheel / drag) reveals
     // more context without another fetch.
     const ts = chart.timeScale();
-    if (isIntraday && intraStartKey && intraEndKey) {
-      const fromSec = Math.floor(
-        new Date(`${intraStartKey}T13:00:00Z`).getTime() / 1000,
-      );
-      const toSec = Math.floor(
-        new Date(`${intraEndKey}T21:00:00Z`).getTime() / 1000,
-      );
-      ts.setVisibleRange({
-        from: fromSec as UTCTimestamp,
-        to: toSec as UTCTimestamp,
-      });
-    } else if (!isIntraday && windowStart && windowEnd) {
-      ts.setVisibleRange({
-        from: windowStart as Time,
-        to: windowEnd as Time,
-      });
-    } else {
+    try {
+      if (isIntraday && intraStartKey && intraEndKey) {
+        const fromSec = Math.floor(
+          new Date(`${intraStartKey}T13:00:00Z`).getTime() / 1000,
+        );
+        const toSec = Math.floor(
+          new Date(`${intraEndKey}T21:00:00Z`).getTime() / 1000,
+        );
+        if (fromSec < toSec) {
+          ts.setVisibleRange({
+            from: fromSec as UTCTimestamp,
+            to: toSec as UTCTimestamp,
+          });
+        } else {
+          ts.fitContent();
+        }
+      } else if (!isIntraday && windowStart && windowEnd && windowStart < windowEnd) {
+        ts.setVisibleRange({
+          from: windowStart as Time,
+          to: windowEnd as Time,
+        });
+      } else {
+        ts.fitContent();
+      }
+    } catch {
       ts.fitContent();
     }
-  }, [isIntraday, points, trade, isOption, intraStartKey, intraEndKey, windowStart, windowEnd]);
+  }, [height, isIntraday, points, trade, isOption, intraStartKey, intraEndKey, windowStart, windowEnd]);
 
   // Render the chart container UNCONDITIONALLY so the ref attaches on first
   // mount — the init effect needs it. Loading / no-data states are overlays

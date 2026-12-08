@@ -37,6 +37,11 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4) 0;
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.setupTerminal__inputRow:focus-within {
+  border-bottom-color: var(--border-focus);
 }
 .setupTerminal__prompt {
   color: var(--accent);
@@ -180,7 +185,10 @@
   font-size: var(--text-base);
   line-height: 1.6;
 }
-.noteModal__body:focus { outline: none; }
+.noteModal__body:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+}
 .noteModal__body::placeholder { color: var(--text-tertiary); opacity: 0.7; }
 
 .noteModal__chips {
