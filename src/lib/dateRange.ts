@@ -115,14 +115,19 @@ export function todayKey(): string {
   return isoDateKey(new Date());
 }
 
-/** Every local date key in [fromKey, toKey] inclusive. Empty if inverted. */
+const MAX_DAY_SPAN = 3660; // ~10 years cap — guards against URL-driven OOM DoS
+
+/** Every calendar date key in [fromKey, toKey] inclusive. Empty if inverted.
+ *  Uses UTC date arithmetic so midnight DST transitions can never drop `toKey`. */
 export function eachDayKey(fromKey: string, toKey: string): string[] {
+  const start = Date.parse(`${fromKey}T00:00:00Z`);
+  const end = Date.parse(`${toKey}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || start > end) return [];
   const out: string[] = [];
-  let d = new Date(`${fromKey}T00:00:00`);
-  const end = new Date(`${toKey}T00:00:00`);
-  while (d <= end) {
-    out.push(isoDateKey(d));
-    d = addDays(d, 1);
+  const d = new Date(start);
+  while (d.getTime() <= end && out.length < MAX_DAY_SPAN) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
 }
@@ -236,12 +241,26 @@ export function rangeToParam(v: RangeValue): string {
   return v.toLowerCase().replace(/_/g, "-");
 }
 
+function isValidYearMonth(ym: string): boolean {
+  if (!MONTH_RE.test(ym)) return false;
+  const [y, m] = ym.split("-").map(Number);
+  return y! >= 1970 && y! <= 2100 && m! >= 1 && m! <= 12;
+}
+
+function isValidDateKey(key: string): boolean {
+  if (!KEY_RE.test(key)) return false;
+  const [y, m, d] = key.split("-").map(Number);
+  if (y! < 1970 || y! > 2100 || m! < 1 || m! > 12 || d! < 1 || d! > 31) return false;
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m! - 1 && dt.getUTCDate() === d;
+}
+
 /** Parse a `?range=` param, or null if absent/invalid. */
 export function paramToRange(param: string | null): RangeValue | null {
   if (!param) return null;
-  if (MONTH_RE.test(param)) return monthRange(param);
+  if (isValidYearMonth(param)) return monthRange(param);
   const custom = param.split("_");
-  if (custom.length === 2 && KEY_RE.test(custom[0]!) && KEY_RE.test(custom[1]!)) {
+  if (custom.length === 2 && isValidDateKey(custom[0]!) && isValidDateKey(custom[1]!)) {
     return customRange(custom[0]!, custom[1]!);
   }
   const key = param.toUpperCase().replace(/-/g, "_") as DateRangeKey;

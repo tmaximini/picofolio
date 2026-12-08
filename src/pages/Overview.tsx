@@ -320,7 +320,9 @@ function DeltaStat({
   const tone = toneOf(cents);
   const color = tone === "neutral" ? "var(--text-primary)" : `var(--${tone})`;
   // Express delta as % of the period-start value: start = current − delta.
-  const start = baseValue != null && baseValue - cents !== 0 ? baseValue - cents : null;
+  // Require start > 0 so a large withdrawal (baseValue < flow-adjusted gain)
+  // never flips a positive dollar gain into a negative percentage.
+  const start = baseValue != null && baseValue - cents > 0 ? baseValue - cents : null;
   const pct = start != null ? cents / start : null;
   return (
     <Stat

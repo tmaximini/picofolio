@@ -20,6 +20,7 @@ import type {
   Trade,
   TradeExecution,
 } from "../trades";
+import { MINOR_UNIT_CURRENCIES } from "../fx";
 import { isUnknownExchange, yahooSymbolFor } from "./exchangeMap";
 
 export type ParsedExecution = {
@@ -117,8 +118,11 @@ export type FlexParseResult = {
   executions: ParsedExecution[];
   /** Current open positions (from <OpenPositions>), if the query includes them. */
   positions: ParsedPosition[];
-  /** Base-currency cash (from <CashReport> BASE_SUMMARY), in cents. 0 if absent. */
+  /** Base-currency cash (from <CashReport> BASE_SUMMARY), summed across all
+   *  accounts in cents. 0 if absent. */
   cashCents: number;
+  /** Per-raw-IBKR-accountId base-currency cash in cents ("" key = statement-level). */
+  cashByAccount: Record<string, number>;
   /** Daily NAV history (from the NAV-in-Base section), date-ascending. Empty if absent. */
   nav: ParsedNavPoint[];
   /** Deposits, withdrawals and inter-account transfers, date-ascending. */
@@ -166,11 +170,30 @@ function flexDateTimeToISO(raw: string): string | null {
   return `${y}-${mo}-${d}T${hh2}:${mm2}:${ss2}.000Z`;
 }
 
-function dollarsStringToCents(raw: string | null | undefined): number {
+function dollarsStringToCents(raw: string | null | undefined, scale = 1): number {
   if (!raw) return 0;
   const f = parseFloat(raw);
-  if (Number.isNaN(f)) return 0;
-  return Math.round(f * 100);
+  if (!Number.isFinite(f)) return 0;
+  return Math.round(f * scale * 100);
+}
+
+/** Normalize minor-unit broker currencies (GBX/GBp → GBP, ZAc → ZAR, ILA → ILS)
+ *  into their major unit so positions/trades match Yahoo's normalized series. */
+function normalizeBrokerCurrency(raw: string | null | undefined): {
+  currency?: string;
+  scale: number;
+} {
+  if (!raw) return { currency: undefined, scale: 1 };
+  const trimmed = raw.trim();
+  if (!trimmed) return { currency: undefined, scale: 1 };
+  if (Object.hasOwn(MINOR_UNIT_CURRENCIES, trimmed)) {
+    return { currency: MINOR_UNIT_CURRENCIES[trimmed], scale: 0.01 };
+  }
+  const upper = trimmed.toUpperCase();
+  if (Object.hasOwn(MINOR_UNIT_CURRENCIES, upper)) {
+    return { currency: MINOR_UNIT_CURRENCIES[upper], scale: 0.01 };
+  }
+  return { currency: upper, scale: 1 };
 }
 
 function abs(n: number): number {
@@ -186,12 +209,12 @@ function resolveListing(
   market: Market,
   warnings: string[],
   warnedExchanges: Set<string>,
-): { symbol: string; currency?: string; listingExchange?: string } {
-  const currency = el.getAttribute("currency")?.toUpperCase() || undefined;
+): { symbol: string; currency?: string; scale: number; listingExchange?: string } {
+  const { currency, scale } = normalizeBrokerCurrency(el.getAttribute("currency"));
   const listingExchange =
     el.getAttribute("listingExchange") || el.getAttribute("exchange") || undefined;
   if (market !== "STOCK" || !listingExchange) {
-    return { symbol, currency, listingExchange };
+    return { symbol, currency, scale, listingExchange };
   }
   const mapped = yahooSymbolFor(symbol, listingExchange);
   if (
@@ -204,14 +227,26 @@ function resolveListing(
       `Unknown exchange "${listingExchange}" (${symbol}) — kept the raw symbol; edit the ticker to add a Yahoo suffix if charts don't load.`,
     );
   }
-  return { symbol: mapped, currency, listingExchange };
+  return { symbol: mapped, currency, scale, listingExchange };
 }
+
+const NON_EXECUTION_DETAIL_RE = /^(SYMBOL_SUMMARY|SUMMARY|ORDER|CLOSED_LOT)$/i;
 
 function parseTradeElement(
   el: Element,
   warnings: string[],
   warnedExchanges: Set<string>,
 ): ParsedExecution | null {
+  // Skip summary / order-level / closed-lot rollups if the query includes them
+  // alongside executions, so trades are never double-counted.
+  const lod = (el.getAttribute("levelOfDetail") ?? "").trim();
+  if (lod && NON_EXECUTION_DETAIL_RE.test(lod)) return null;
+
+  const assetCategoryRaw = (el.getAttribute("assetCategory") ?? "STK").toUpperCase();
+  // Routine FX conversions (EUR.USD etc. to fund foreign buys) aren't journal
+  // trades — importing them creates permanent OPEN Forex rows.
+  if (assetCategoryRaw === "CASH") return null;
+
   const tradeID = el.getAttribute("tradeID") ?? "";
   if (!tradeID) {
     warnings.push("Trade row missing tradeID — skipped");
@@ -235,30 +270,44 @@ function parseTradeElement(
 
   const qtyRaw = parseFloat(el.getAttribute("quantity") ?? "0");
   const qty = abs(qtyRaw);
-  if (qty === 0) {
-    warnings.push(`Trade ${tradeID} has zero quantity — skipped`);
+  if (!Number.isFinite(qtyRaw) || qty === 0) {
+    warnings.push(`Trade ${tradeID} has invalid or zero quantity — skipped`);
     return null;
   }
 
-  const priceCents = dollarsStringToCents(el.getAttribute("tradePrice"));
-  // A $0 fill is real for option lifecycle events: IBKR books expirations
-  // (code "Ep"), assignments ("A") and exercises ("Ex") as BookTrade rows at
-  // tradePrice 0. Dropping them left every expired option OPEN forever.
-  const priceRaw = parseFloat(el.getAttribute("tradePrice") ?? "");
+  const market = ASSET_CATEGORY_MAP[assetCategoryRaw] ?? "STOCK";
+  const listing = resolveListing(el, symbol, market, warnings, warnedExchanges);
+
+  const tradePriceAttr = (el.getAttribute("tradePrice") ?? "").trim();
+  const priceRaw = tradePriceAttr === "" ? 0 : parseFloat(tradePriceAttr);
+  const priceCents = dollarsStringToCents(tradePriceAttr, listing.scale);
+  // A $0 (or blank) fill is real for option lifecycle events: IBKR books
+  // expirations (code "Ep"), assignments ("A") and exercises ("Ex") as
+  // BookTrade rows at tradePrice 0. Dropping them left expired options OPEN.
   const codes = `${el.getAttribute("notes") ?? ""};${el.getAttribute("code") ?? ""}`;
   const isOptionEvent =
     priceRaw === 0 &&
-    (/^(OPT|FOP)$/i.test(el.getAttribute("assetCategory") ?? "") ||
+    (/^(OPT|FOP)$/i.test(assetCategoryRaw) ||
       /booktrade/i.test(el.getAttribute("transactionType") ?? "") ||
       /(^|;)\s*(Ep|A|Ex)\s*(;|$)/.test(codes));
-  if (priceCents <= 0 && !isOptionEvent) {
+  if ((!Number.isFinite(priceRaw) || priceCents <= 0) && !isOptionEvent) {
     warnings.push(`Trade ${tradeID} has invalid tradePrice — skipped`);
     return null;
   }
 
+  // IBKR reports commissions as negative (cost) and maker rebates as positive.
+  // Flip the sign so fees are positive costs and rebates reduce fees. If IBKR
+  // billed the commission in a different currency than the trade, don't mix
+  // currencies directly into native P&L.
   const commissionRaw =
     el.getAttribute("ibCommission") ?? el.getAttribute("commission") ?? "0";
-  const feeCents = abs(dollarsStringToCents(commissionRaw));
+  const commCurRaw = el.getAttribute("ibCommissionCurrency");
+  const commCur = commCurRaw ? normalizeBrokerCurrency(commCurRaw) : null;
+  const commMatchesTrade =
+    !commCur?.currency || !listing.currency || commCur.currency === listing.currency;
+  const feeCents = commMatchesTrade
+    ? -dollarsStringToCents(commissionRaw, commCur?.scale ?? listing.scale)
+    : 0;
 
   const dateTimeRaw =
     el.getAttribute("dateTime") ??
@@ -270,15 +319,10 @@ function parseTradeElement(
     return null;
   }
 
-  const assetCategoryRaw = (el.getAttribute("assetCategory") ?? "STK").toUpperCase();
-  const market = ASSET_CATEGORY_MAP[assetCategoryRaw] ?? "STOCK";
-
   const ocRaw = (el.getAttribute("openCloseIndicator") ?? "").toUpperCase();
   const openClose = ocRaw === "O" || ocRaw === "C" ? (ocRaw as "O" | "C") : "";
 
   const ibOrderID = el.getAttribute("ibOrderID") ?? "";
-
-  const listing = resolveListing(el, symbol, market, warnings, warnedExchanges);
 
   return {
     tradeID,
@@ -304,30 +348,39 @@ function parseOpenPositions(
   warnedExchanges: Set<string>,
 ): ParsedPosition[] {
   const els = Array.from(doc.getElementsByTagName("OpenPosition"));
+  // If the query includes both SUMMARY and LOT rows, keep only SUMMARY (or
+  // unlabeled) rows so positions aren't double-counted.
+  const hasSummaryRows = els.some((el) => {
+    const lod = (el.getAttribute("levelOfDetail") ?? "").trim().toUpperCase();
+    return lod === "" || lod === "SUMMARY";
+  });
   const out: ParsedPosition[] = [];
   for (const el of els) {
+    const lod = (el.getAttribute("levelOfDetail") ?? "").trim().toUpperCase();
+    if (hasSummaryRows && lod && lod !== "SUMMARY") continue;
+
     const symbol = el.getAttribute("symbol") ?? "";
     if (!symbol) continue;
     const qty = parseFloat(el.getAttribute("position") ?? "0");
     if (!Number.isFinite(qty) || qty === 0) continue;
 
-    // Per-share figures only — the journal model (qty × price) ignores the
-    // option contract multiplier, and so does IBKR's costBasisPrice/markPrice.
-    // The *Money / positionValue fields fold the multiplier in, so we avoid
-    // them here to keep cost basis and mark on the same scale.
-    let avgCostCents = dollarsStringToCents(el.getAttribute("costBasisPrice"));
-    if (avgCostCents <= 0) {
-      avgCostCents = dollarsStringToCents(el.getAttribute("openPrice"));
-    }
-
     const assetCategoryRaw = (el.getAttribute("assetCategory") ?? "STK").toUpperCase();
     const market = ASSET_CATEGORY_MAP[assetCategoryRaw] ?? "STOCK";
     const accountId = el.getAttribute("accountId") ?? "";
 
-    // Last mark price per share/contract (per-share, multiplier excluded).
-    const markPriceCents = dollarsStringToCents(el.getAttribute("markPrice"));
-
     const listing = resolveListing(el, symbol, market, warnings, warnedExchanges);
+
+    // Per-share figures only — the journal model (qty × price) ignores the
+    // option contract multiplier, and so does IBKR's costBasisPrice/markPrice.
+    // The *Money / positionValue fields fold the multiplier in, so we avoid
+    // them here to keep cost basis and mark on the same scale.
+    let avgCostCents = dollarsStringToCents(el.getAttribute("costBasisPrice"), listing.scale);
+    if (avgCostCents <= 0) {
+      avgCostCents = dollarsStringToCents(el.getAttribute("openPrice"), listing.scale);
+    }
+
+    // Last mark price per share/contract (per-share, multiplier excluded).
+    const markPriceCents = dollarsStringToCents(el.getAttribute("markPrice"), listing.scale);
 
     out.push({
       symbol: listing.symbol,
@@ -346,23 +399,44 @@ function parseOpenPositions(
 }
 
 /**
- * Parse base-currency cash from the <CashReport> section. Prefers the
- * BASE_SUMMARY row (aggregated across currencies); falls back to a single
- * currency row. Returns 0 if the section isn't in the query.
+ * Parse base-currency cash per account from the <CashReport> section. Prefers
+ * each account's BASE_SUMMARY row (aggregated across currencies); falls back
+ * to a sole currency row per account.
  */
-function parseCashCents(doc: Document): number {
+function parseCashByAccount(doc: Document): {
+  cashByAccount: Record<string, number>;
+  cashCents: number;
+} {
   const rows = Array.from(doc.getElementsByTagName("CashReportCurrency"));
-  if (rows.length === 0) return 0;
+  const cashByAccount: Record<string, number> = Object.create(null);
+  if (rows.length === 0) return { cashByAccount, cashCents: 0 };
+
   const pick = (el: Element) =>
     dollarsStringToCents(
       el.getAttribute("endingCash") ?? el.getAttribute("endingSettledCash"),
     );
-  const base = rows.find(
-    (r) => (r.getAttribute("currency") ?? "").toUpperCase() === "BASE_SUMMARY",
-  );
-  if (base) return pick(base);
-  // Single-currency account: use the sole row.
-  return rows.length === 1 ? pick(rows[0]!) : 0;
+
+  const byAccount = new Map<string, Element[]>();
+  for (const r of rows) {
+    const accId = r.getAttribute("accountId") ?? "";
+    const list = byAccount.get(accId) ?? [];
+    list.push(r);
+    byAccount.set(accId, list);
+  }
+
+  let cashCents = 0;
+  for (const [accId, accRows] of byAccount) {
+    const base = accRows.find(
+      (r) => (r.getAttribute("currency") ?? "").toUpperCase() === "BASE_SUMMARY",
+    );
+    const chosen = base ?? (accRows.length === 1 ? accRows[0] : undefined);
+    if (chosen) {
+      const val = pick(chosen);
+      cashByAccount[accId] = val;
+      cashCents += val;
+    }
+  }
+  return { cashByAccount, cashCents };
 }
 
 /**
@@ -371,15 +445,15 @@ function parseCashCents(doc: Document): number {
  * must come from other sections, in order of reliability:
  *   1. <AccountInformation currency="…"> (Account Information section)
  *   2. `currency` attr on <EquitySummaryByReportDateInBase> rows
- *   3. a sole non-BASE_SUMMARY <CashReportCurrency> row (single-currency account)
+ *   3. a sole non-BASE_SUMMARY <CashReportCurrency> row per account
  */
 function parseBaseCurrencies(doc: Document): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const put = (el: Element) => {
     const cur = (el.getAttribute("currency") ?? "").toUpperCase();
     if (!cur || cur === "BASE_SUMMARY" || cur.length !== 3) return;
     const accountId = el.getAttribute("accountId") ?? "";
-    if (out[accountId] == null) out[accountId] = cur;
+    if (!Object.hasOwn(out, accountId)) out[accountId] = cur;
   };
 
   for (const el of Array.from(doc.getElementsByTagName("AccountInformation"))) {
@@ -394,12 +468,17 @@ function parseBaseCurrencies(doc: Document): Record<string, string> {
   }
   if (Object.keys(out).length > 0) return out;
 
-  const cashRows = Array.from(
-    doc.getElementsByTagName("CashReportCurrency"),
-  ).filter(
-    (r) => (r.getAttribute("currency") ?? "").toUpperCase() !== "BASE_SUMMARY",
-  );
-  if (cashRows.length === 1) put(cashRows[0]!);
+  const cashByAcc = new Map<string, Element[]>();
+  for (const r of Array.from(doc.getElementsByTagName("CashReportCurrency"))) {
+    if ((r.getAttribute("currency") ?? "").toUpperCase() === "BASE_SUMMARY") continue;
+    const accId = r.getAttribute("accountId") ?? "";
+    const arr = cashByAcc.get(accId) ?? [];
+    arr.push(r);
+    cashByAcc.set(accId, arr);
+  }
+  for (const accRows of cashByAcc.values()) {
+    if (accRows.length === 1) put(accRows[0]!);
+  }
   return out;
 }
 
@@ -464,6 +543,14 @@ function parseCashFlows(doc: Document): { flows: ParsedCashFlow[]; present: bool
     return Number.isFinite(n) ? n : 0;
   };
 
+  const fallbackCounts = new Map<string, number>();
+  const uniqueFallbackId = (prefix: string, base: string): string => {
+    const key = `${prefix}:${base}`;
+    const n = fallbackCounts.get(key) ?? 0;
+    fallbackCounts.set(key, n + 1);
+    return n === 0 ? key : `${key}#${n}`;
+  };
+
   for (const el of cashTx) {
     if (isSummary(el)) continue;
     // Base-currency roll-ups repeat the per-currency rows.
@@ -473,11 +560,12 @@ function parseCashFlows(doc: Document): { flows: ParsedCashFlow[]; present: bool
     const amount = num(el.getAttribute("amount"));
     if (!time || amount === 0) continue;
     const fx = num(el.getAttribute("fxRateToBase")) || 1;
+    const txId = el.getAttribute("transactionID");
     flows.push({
       accountId: el.getAttribute("accountId") ?? "",
       time,
       valueCents: Math.round(amount * fx * 100),
-      id: `ct:${el.getAttribute("transactionID") || `${time}:${amount}:${el.getAttribute("currency") ?? ""}`}`,
+      id: txId ? `ct:${txId}` : uniqueFallbackId("ct", `${time}:${amount}:${el.getAttribute("currency") ?? ""}`),
       kind: "deposit",
       note: el.getAttribute("description") ?? undefined,
     });
@@ -492,15 +580,18 @@ function parseCashFlows(doc: Document): { flows: ParsedCashFlow[]; present: bool
     if (!time) continue;
     const fx = num(el.getAttribute("fxRateToBase")) || 1;
     const cash = num(el.getAttribute("cashTransfer"));
-    const base = cash !== 0 ? Math.abs(cash) * fx : Math.abs(num(el.getAttribute("positionAmountInBase")));
+    const posInBase = Math.abs(num(el.getAttribute("positionAmountInBase")));
+    const posFallback = Math.abs(num(el.getAttribute("positionAmount"))) * fx;
+    const base = cash !== 0 ? Math.abs(cash) * fx : posInBase || posFallback;
     if (base === 0) continue;
     const dir = (el.getAttribute("direction") ?? "").toUpperCase();
     const sign = dir === "OUT" ? -1 : dir === "IN" ? 1 : Math.sign(cash || num(el.getAttribute("quantity")) || 1);
+    const txId = el.getAttribute("transactionID");
     flows.push({
       accountId: el.getAttribute("accountId") ?? "",
       time,
       valueCents: Math.round(sign * base * 100),
-      id: `tr:${el.getAttribute("transactionID") || `${time}:${el.getAttribute("symbol") ?? ""}:${sign * base}`}`,
+      id: txId ? `tr:${txId}` : uniqueFallbackId("tr", `${time}:${el.getAttribute("symbol") ?? ""}:${sign * base}`),
       kind: "transfer",
       note:
         [el.getAttribute("type"), el.getAttribute("symbol"), el.getAttribute("account") || el.getAttribute("company")]
@@ -510,21 +601,27 @@ function parseCashFlows(doc: Document): { flows: ParsedCashFlow[]; present: bool
   }
 
   // IBKR can report one internal transfer twice: in Transfers and again as a
-  // Cash Transaction "Deposits/Withdrawals" row. Counting both takes the money
-  // out twice (a +14% month read −1%). Drop a deposit row that mirrors a
-  // transfer on the same account: same direction, amount within 1%, dates
-  // within 3 days (report vs settle date).
+  // Cash Transaction "Deposits/Withdrawals" row. Match 1-to-1 so a single
+  // transfer can suppress at most one mirrored deposit row (never a separate
+  // genuine bank deposit made the same week).
   const transfersOnly = flows.filter((f) => f.kind === "transfer");
+  const matchedTransfers = new Set<number>();
   const dayMs = 86_400_000;
   const deduped = flows.filter((f) => {
     if (f.kind !== "deposit") return true;
-    return !transfersOnly.some(
-      (t) =>
+    const matchIdx = transfersOnly.findIndex(
+      (t, i) =>
+        !matchedTransfers.has(i) &&
         t.accountId === f.accountId &&
         Math.sign(t.valueCents) === Math.sign(f.valueCents) &&
         Math.abs(Math.abs(t.valueCents) - Math.abs(f.valueCents)) <= Math.abs(f.valueCents) * 0.01 &&
         Math.abs(Date.parse(t.time) - Date.parse(f.time)) <= 3 * dayMs,
     );
+    if (matchIdx >= 0) {
+      matchedTransfers.add(matchIdx);
+      return false;
+    }
+    return true;
   });
 
   deduped.sort((a, b) => a.time.localeCompare(b.time));
@@ -586,15 +683,31 @@ function groupIntoTrades(execs: ParsedExecution[], warnings: string[] = []): Tra
         continue;
       }
 
-      bucket.push(ex);
       const isOpeningSide =
         (side === "LONG" && ex.action === "BUY") ||
         (side === "SHORT" && ex.action === "SELL");
+
+      if (!isOpeningSide && ex.qty > netQty) {
+        // Position reversal (e.g. LONG 100 → SELL 200 = flat + SHORT 100):
+        // split the execution proportionally so the closing leg closes the
+        // current bucket cleanly and the excess opens a fresh opposite trade.
+        const closeQty = netQty;
+        const openQty = ex.qty - closeQty;
+        const closeFee = Math.round(ex.feeCents * (closeQty / ex.qty));
+        const openFee = ex.feeCents - closeFee;
+        bucket.push({ ...ex, qty: closeQty, feeCents: closeFee });
+        out.push(buildTradeFromBucket(symbol, side, bucket, false));
+
+        side = ex.action === "BUY" ? "LONG" : "SHORT";
+        netQty = openQty;
+        bucket = [{ ...ex, tradeID: `${ex.tradeID}-rev`, qty: openQty, feeCents: openFee }];
+        continue;
+      }
+
+      bucket.push(ex);
       netQty += isOpeningSide ? ex.qty : -ex.qty;
 
       if (netQty <= 0) {
-        // Position closed (or reversed — for PoC we don't model reversals;
-        // any excess goes into the next bucket as a fresh trade).
         const closedBucket = bucket;
         bucket = [];
         const closedSide = side;
@@ -749,6 +862,9 @@ function buildTradeFromBucket(
 }
 
 export function parseFlexXml(xml: string): FlexParseResult {
+  if (/<!DOCTYPE/i.test(xml)) {
+    throw new Error("XML DOCTYPE declarations are not allowed.");
+  }
   const warnings: string[] = [];
   const parser = new DOMParser();
   const doc = parser.parseFromString(xml, "application/xml");
@@ -770,7 +886,7 @@ export function parseFlexXml(xml: string): FlexParseResult {
 
   const warnedExchanges = new Set<string>();
   const positions = parseOpenPositions(doc, warnings, warnedExchanges);
-  const cashCents = parseCashCents(doc);
+  const { cashByAccount, cashCents } = parseCashByAccount(doc);
   const nav = parseNavHistory(doc, warnings);
   const { flows: cashFlows, present: hasCashFlowData } = parseCashFlows(doc);
   const baseCurrencyByAccount = parseBaseCurrencies(doc);
@@ -826,6 +942,7 @@ export function parseFlexXml(xml: string): FlexParseResult {
     executions,
     positions,
     cashCents,
+    cashByAccount,
     nav,
     cashFlows,
     hasCashFlowData,

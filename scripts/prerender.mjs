@@ -32,7 +32,10 @@ await writeFile(`${dist}app.html`, appShell);
 const { render } = await import(pathToFileURL(`${ssrDir}entry-prerender.js`).href);
 const html = render();
 if (!html.includes("hero__title")) throw new Error("prerender: landing markup missing");
-await writeFile(`${dist}index.html`, shell.replace('<div id="root"></div>', `<div id="root">${html}</div>`));
+await writeFile(
+  `${dist}index.html`,
+  shell.replace('<div id="root"></div>', () => `<div id="root">${html}</div>`),
+);
 await rm(ssrDir, { recursive: true, force: true });
 
 console.log(`prerender: index.html +${(html.length / 1024).toFixed(1)} KiB, app.html written`);

@@ -51,7 +51,23 @@ type Route = {
   userAgent: string;
   /** Header carrying a token to move into the upstream query string. */
   tokenHeader?: { name: string; param: string };
+  /** Forward the caller's Authorization header to this upstream only. */
+  forwardAuth?: boolean;
 };
+
+/** Reject percent-encoded path separators or dot-segments (`%2F`, `%5C`, `%2E`).
+ *  `URL.pathname` normalizes literal `..` segments but leaves `%2F` untouched,
+ *  which could traverse upstream routers that decode path segments before routing. */
+const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e)/i;
+
+/** Non-executable data MIME types safe to pass back from upstream APIs.
+ *  Anything else (e.g. upstream `text/html` or `image/svg+xml` error pages)
+ *  is downgraded to `text/plain; charset=utf-8`. */
+const SAFE_CONTENT_TYPES = [
+  /^application\/json\b/i,
+  /^(?:text|application)\/xml\b/i,
+  /^text\/plain\b/i,
+];
 
 // Mirrors vite.config.ts proxy table (targets, rewrites, User-Agents).
 const ROUTES: Route[] = [
@@ -67,9 +83,10 @@ const ROUTES: Route[] = [
   {
     prefix: "/api/marketdata",
     origin: "https://api.marketdata.app",
-    allow: /^\/v1\/options\/[a-z]+\/[A-Za-z0-9.%\-_]+\/?$/,
+    allow: /^\/v1\/options\/quotes\/[A-Za-z0-9.\-_]+\/?$/,
     rewrite: (p) => p.replace(/^\/api\/marketdata/, ""),
     userAgent: "picofolio/0.1 options-client",
+    forwardAuth: true,
   },
   {
     // IBKR's current Flex Web Service host. The legacy gdcdyn host is kept as
@@ -95,6 +112,19 @@ const ROUTES: Route[] = [
 /** Response headers worth passing back; everything else is dropped. */
 const PASS_HEADERS = ["content-type", "content-length", "content-encoding", "retry-after"];
 
+/** Security headers applied to every `/api/*` response (`public/_headers` only
+ *  covers static assets). Prevents upstream HTML/SVG error pages from ever
+ *  rendering or running scripts on the app origin. */
+const API_SECURITY_HEADERS: Record<string, string> = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; sandbox; frame-ancestors 'none'",
+  "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+};
+
+const UPSTREAM_TIMEOUT_MS = 20_000;
+
 function isAllowedOrigin(origin: string, env: Env): boolean {
   try {
     const u = new URL(origin);
@@ -110,10 +140,11 @@ function isAllowedOrigin(origin: string, env: Env): boolean {
 }
 
 /**
- * Only our own pages may drive the proxy. Browsers always send
+ * Only our own pages may drive the proxy in browsers. Browsers always send
  * Sec-Fetch-Site on fetch(); same-origin GETs may omit Origin, so accept
  * either a same-origin fetch-metadata header or an allow-listed Origin.
- * Requests with neither (curl, servers) are refused — no free relay.
+ * Non-browser clients without headers are refused; pair with Cloudflare WAF
+ * rate limiting on `/api/*` to throttle spoofed script callers.
  */
 function isAllowedCaller(request: Request, env: Env): boolean {
   const origin = request.headers.get("Origin");
@@ -129,7 +160,41 @@ function isAppNavigation(request: Request, url: URL): boolean {
 }
 
 function deny(status: number, text: string): Response {
-  return new Response(text, { status, headers: { "Cache-Control": "no-store" } });
+  return new Response(text, {
+    status,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...API_SECURITY_HEADERS,
+    },
+  });
+}
+
+/** Read at most `maxBytes` from a response clone so large error pages can't
+ *  exhaust Worker memory while inspecting for Cloudflare 10xx codes. */
+async function readPrefix(res: Response, maxBytes: number): Promise<string> {
+  const clone = res.clone();
+  const reader = clone.body?.getReader();
+  if (!reader) return (await clone.text().catch(() => "")).slice(0, maxBytes);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const take = value.subarray(0, maxBytes - total);
+      chunks.push(take);
+      total += take.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(merged);
 }
 
 /** Upstream failures worth another attempt: Cloudflare's own fetch errors
@@ -138,14 +203,26 @@ function deny(status: number, text: string): Response {
 async function isTransient(res: Response): Promise<boolean> {
   if (res.status >= 500) return true;
   if (res.status !== 403) return false;
-  const text = await res.clone().text().catch(() => "");
+  const text = await readPrefix(res, 128);
   return /^error code: 10\d\d/.test(text.trim());
+}
+
+async function discardBody(res: Response | null): Promise<void> {
+  if (!res?.body) return;
+  await res.body.cancel().catch(() => {});
+}
+
+function sanitizeContentType(raw: string | null): string {
+  if (raw && SAFE_CONTENT_TYPES.some((re) => re.test(raw.trim()))) return raw;
+  return "text/plain; charset=utf-8";
 }
 
 const MAX_ATTEMPTS = 3;
 
 async function proxy(request: Request, route: Route): Promise<Response> {
   const url = new URL(request.url);
+  if (ENCODED_TRAVERSAL_RE.test(url.pathname)) return deny(404, "Not found");
+
   const upstreams: Upstream[] = [
     { origin: route.origin, rewrite: route.rewrite, allow: route.allow },
     ...(route.fallbacks ?? []),
@@ -157,7 +234,13 @@ async function proxy(request: Request, route: Route): Promise<Response> {
     const target = new URL(u.origin);
     target.pathname = u.rewrite(url.pathname);
     // The URL setter normalizes dot-segments — check the result, not the input.
-    if (target.origin !== u.origin || !u.allow.test(target.pathname)) continue;
+    if (
+      target.origin !== u.origin ||
+      ENCODED_TRAVERSAL_RE.test(target.pathname) ||
+      !u.allow.test(target.pathname)
+    ) {
+      continue;
+    }
     target.search = url.search;
     if (route.tokenHeader) {
       const { name, param } = route.tokenHeader;
@@ -176,25 +259,49 @@ async function proxy(request: Request, route: Route): Promise<Response> {
   // Forward only what the upstream needs; never reflect arbitrary headers.
   const headers = new Headers();
   headers.set("User-Agent", route.userAgent);
-  const auth = request.headers.get("Authorization");
-  if (auth) headers.set("Authorization", auth); // MarketData bearer
+  if (route.forwardAuth) {
+    const auth = request.headers.get("Authorization");
+    if (auth) headers.set("Authorization", auth); // MarketData bearer
+  }
   const accept = request.headers.get("Accept");
   if (accept) headers.set("Accept", accept);
 
+  // Routes with fallback hosts get up to MAX_ATTEMPTS across candidates;
+  // single-host routes retry at most once to avoid hammering an unhealthy host.
+  const maxAttempts = targets.length > 1 ? MAX_ATTEMPTS : 2;
   let upstream: Response | null = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const target = targets[attempt % targets.length]!;
     try {
-      const res = await fetch(target.toString(), { method: request.method, headers, redirect: "manual" });
-      if (attempt < MAX_ATTEMPTS - 1 && (await isTransient(res))) continue;
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+          : undefined;
+      const res = await fetch(target.toString(), {
+        method: request.method,
+        headers,
+        redirect: "manual",
+        ...(signal ? { signal } : {}),
+      });
+      if (attempt < maxAttempts - 1 && (await isTransient(res))) {
+        await discardBody(res);
+        continue;
+      }
       upstream = res;
       break;
     } catch {
-      // Network-level failure — try the next candidate.
+      // Network-level failure or timeout — try the next candidate.
     }
   }
   if (!upstream || (await isTransient(upstream))) {
+    await discardBody(upstream);
     return deny(502, "Upstream unreachable from the sync proxy — try again in a minute.");
+  }
+
+  // Upstream redirects surface as a gateway error rather than being followed.
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await discardBody(upstream);
+    return deny(502, "Upstream redirect refused by the sync proxy.");
   }
 
   const respHeaders = new Headers();
@@ -202,11 +309,14 @@ async function proxy(request: Request, route: Route): Promise<Response> {
     const v = upstream.headers.get(h);
     if (v) respHeaders.set(h, v);
   }
-  respHeaders.set("Cache-Control", "no-store");
-  respHeaders.set("X-Content-Type-Options", "nosniff");
-  // Upstream redirects surface as a gateway error rather than being followed.
-  const status = upstream.status >= 300 && upstream.status < 400 ? 502 : upstream.status;
-  return new Response(upstream.body, { status, headers: respHeaders });
+  respHeaders.set(
+    "Content-Type",
+    sanitizeContentType(upstream.headers.get("content-type")),
+  );
+  for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) {
+    respHeaders.set(k, v);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
 }
 
 export default {

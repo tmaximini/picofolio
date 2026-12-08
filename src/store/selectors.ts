@@ -24,7 +24,7 @@ import {
   portfolioBaseOf,
 } from "@/lib/fx";
 import { contractMultiplier, parseOccSymbol } from "@/lib/optionSymbol";
-import { inRange, resolveRange, type RangeValue } from "@/lib/dateRange";
+import { inRange, resolveRange, todayKey, type RangeValue } from "@/lib/dateRange";
 import { computePerformance, type Performance } from "@/lib/performance";
 import { periodReturns, type PeriodReturns } from "@/lib/monthlyReturns";
 import { dailyReturns } from "@/lib/twr";
@@ -116,10 +116,12 @@ export const useHoldingsMetrics = (accountId?: string): HoldingMetrics[] => {
       const unrealPct =
         nativeUnreal != null && basis !== 0 ? nativeUnreal / Math.abs(basis) : null;
       // 1-day change from the daily series (options use the MarketData series;
-      // null when history is too short).
+      // broker-only non-stocks like futures have no live equity series).
       const pts = parseOccSymbol(h.symbol)
         ? optionPrices[h.symbol]?.points
-        : prices[h.symbol]?.points;
+        : isBrokerMarkedOnly(h)
+          ? undefined
+          : prices[h.symbol]?.points;
       let dayPct: number | null = null;
       let dayCents: number | null = null;
       if (pts && pts.length >= 2) {
@@ -208,10 +210,17 @@ export const useHoldingUnitPriceCents = (symbol: string): number | null =>
     return h ? unitPriceCentsFor(h, s.prices, s.optionPrices) : null;
   });
 
+/** True for non-equity, non-OCC broker instruments (e.g. futures like `ES`)
+ *  whose symbols must never be looked up on Yahoo's stock feed. */
+function isBrokerMarkedOnly(h: Holding): boolean {
+  return h.market != null && h.market !== "STOCK" && parseOccSymbol(h.symbol) == null;
+}
+
 /**
  * Per-unit price for a holding, in cents. Options use the MarketData.app live
  * mark (latest point in `optionPrices`) when available, else the broker's last
- * mark (`lastPriceCents`). Equities use the live Yahoo close, else `lastPriceCents`.
+ * mark (`lastPriceCents`). Non-stock broker instruments (futures) use their
+ * broker mark only. Equities use the live Yahoo close, else `lastPriceCents`.
  * null when neither is available.
  */
 function unitPriceCentsFor(
@@ -223,6 +232,9 @@ function unitPriceCentsFor(
     const opts = optionPrices?.[h.symbol]?.points;
     const live = opts && opts.length > 0 ? opts[opts.length - 1]!.value : null;
     if (live != null) return Math.round(live * 100);
+    return h.lastPriceCents ?? null;
+  }
+  if (isBrokerMarkedOnly(h)) {
     return h.lastPriceCents ?? null;
   }
   const pts = prices[h.symbol]?.points;
@@ -288,7 +300,10 @@ export const useHoldingDelta = (
 ): number | null =>
   useStore((s) => {
     // Options pull their series from the MarketData cache; equities from Yahoo.
-    // Delta is a ratio so the ×100 contract multiplier cancels out.
+    // Delta is a ratio so the ×100 contract multiplier cancels out; flip sign
+    // for short positions so gains/losses match useHoldingsMetrics.
+    const h = s.holdings.find((x) => x.symbol === symbol);
+    if (h && isBrokerMarkedOnly(h)) return null;
     const pts = parseOccSymbol(symbol)
       ? s.optionPrices[symbol]?.points
       : s.prices[symbol]?.points;
@@ -296,7 +311,8 @@ export const useHoldingDelta = (
     const last = pts[pts.length - 1]!.value;
     const ref = refPriceFor(pts, period);
     if (ref == null || ref === 0) return null;
-    return (last - ref) / ref;
+    const sign = h && h.qty < 0 ? -1 : 1;
+    return (sign * (last - ref)) / ref;
   });
 
 /** Market value in integer cents (qty × latest price), or null if no price. */
@@ -411,6 +427,9 @@ function holdingsDeltaCents(
           );
         }
       }
+      continue;
+    }
+    if (isBrokerMarkedOnly(h)) {
       continue;
     }
     const pts = prices[h.symbol]?.points;
@@ -538,23 +557,56 @@ export const usePortfolioDeltaCents = (period: DeltaPeriod): number | null =>
     ),
   );
 
-/** Sum of every account's net contributions — the portfolio cost basis. */
-export const usePortfolioContributionsCents = (): number =>
-  useStore((s) => s.accounts.reduce((a, acc) => a + acc.netContributionsCents, 0));
+/** True when the scope has broker-reported daily NAV history (2+ days). */
+export const useScopeHasNav = (scope: string = ALL_ACCOUNTS): boolean =>
+  useStore((s) => {
+    if (scope === ALL_ACCOUNTS) {
+      return s.accounts.some((a) => (s.navHistory[a.id]?.length ?? 0) >= 2);
+    }
+    return (s.navHistory[scope]?.length ?? 0) >= 2;
+  });
 
-/** Portfolio rate-of-return: total derived value vs. total contributions.
- *  Reconciles by construction — value is Σ per-account derived values. */
+/** Sum of every account's net contributions converted to the portfolio base
+ *  currency. Returns null while any required FX rate is still loading. */
+export const usePortfolioContributionsCents = (): number | null =>
+  useStore((s) => {
+    const base = portfolioBaseOf(s.accounts);
+    let total = 0;
+    for (const acc of s.accounts) {
+      if (acc.netContributionsCents === 0) continue;
+      const rate = latestFxRate(acc.baseCurrency ?? "USD", base, s.prices);
+      if (rate == null) return null;
+      total += convertCents(acc.netContributionsCents, rate);
+    }
+    return total;
+  });
+
+/** Portfolio rate-of-return: uses flow-adjusted TWR over the portfolio value
+ *  series when broker NAV history exists (matching useAccountReturn), else
+ *  total derived value vs. FX-converted net contributions. */
 export const usePortfolioReturn = (): ReturnStat | null => {
   const value = usePortfolioValueCents();
   const contrib = usePortfolioContributionsCents();
+  const hasNav = useScopeHasNav(ALL_ACCOUNTS);
+  const series = usePortfolioValueSeries();
+  const { flows } = useScopeCashFlows(ALL_ACCOUNTS);
   return useMemo(() => {
     if (value == null) return null;
-    if (contrib <= 0) return { gainCents: null, returnPct: null };
+    if (hasNav) {
+      const days = dailyReturns(series, flows);
+      if (days.length === 0) return { gainCents: null, returnPct: null };
+      const growth = days.reduce((g, d) => g * (1 + d.r), 1);
+      return {
+        gainCents: days.reduce((a, d) => a + d.pnlCents, 0),
+        returnPct: growth - 1,
+      };
+    }
+    if (contrib == null || contrib <= 0) return { gainCents: null, returnPct: null };
     return {
       gainCents: value - contrib,
       returnPct: (value - contrib) / contrib,
     };
-  }, [value, contrib]);
+  }, [value, contrib, hasNav, series, flows]);
 };
 
 export type ValuePoint = { time: string; valueCents: number };
@@ -592,7 +644,7 @@ function buildValueSeries(
   // latest rate (no historical series to walk for a flat contribution).
   let flatCents = 0;
   for (const h of rows) {
-    const pts = prices[h.symbol]?.points;
+    const pts = isBrokerMarkedOnly(h) ? undefined : prices[h.symbol]?.points;
     if (pts && pts.length > 0) {
       legs.push({
         qty: h.qty,
@@ -676,7 +728,12 @@ const LIVE_VS_NAV_MAX_DEVIATION = 0.25;
 
 function withLiveToday(nav: ValuePoint[], liveCents: number | null): ValuePoint[] {
   if (liveCents == null) return nav;
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  // Markets are closed on Sat/Sun — appending a synthetic weekend point turns
+  // Friday-NAV vs live-FX/accrual drift into fake 1D P&L.
+  const dow = now.getDay();
+  if (dow === 0 || dow === 6) return nav;
+  const today = todayKey();
   const last = nav[nav.length - 1]!;
   // Never let one suspicious live figure rewrite the whole curve's return —
   // stop at the broker's last value instead; the next sync catches up.
@@ -865,7 +922,7 @@ function buildIntradayValueSeries(
     return true;
   };
   for (const h of rows) {
-    if (parseOccSymbol(h.symbol)) {
+    if (parseOccSymbol(h.symbol) || isBrokerMarkedOnly(h)) {
       addFlat(h);
       continue;
     }
@@ -997,7 +1054,7 @@ export function useIntradayPctSeries(
       return { active: false, pending: built.loading, points: [] };
     }
     const base = built.points[0]!.valueCents;
-    if (base === 0) return { active: false, pending: false, points: [] };
+    if (base <= 0) return { active: false, pending: false, points: [] };
     const points: PctPoint[] = built.points.map((p) => ({
       time: p.time,
       value: ((p.valueCents - base) / base) * 100,
@@ -1349,6 +1406,7 @@ export const useScopeCashFlows = (
       // Portfolio scope sums across bases — convert at each flow's day rate.
       const converted = base ? convertCurve(pts, a.baseCurrency ?? "USD", base, prices) : pts;
       if (converted) flows.push(...converted);
+      else known = false;
     }
     return { flows, known };
   }, [cashFlows, navHistory, accounts, prices, scope]);
@@ -1487,12 +1545,15 @@ export const useDayTrades = (
 export type DaySummary = {
   dateKey: string;
   pnlCents: number;
+  /** Deployed entry capital (base currency cents) across closed trades that day. */
+  capitalCents: number;
   /** Closed trades (wins + losses) — drives realized P&L and the return %. */
   count: number;
   /** Open trades active that day. Counted for the day's total, excluded from P&L. */
   open: number;
   wins: number;
   losses: number;
+  /** Capital-weighted realized return for the day (pnlCents / capitalCents). */
   returnPct: number;
 };
 
@@ -1587,6 +1648,7 @@ export const useTradesByDay = (
       const cur = out.get(key) ?? {
         dateKey: key,
         pnlCents: 0,
+        capitalCents: 0,
         count: 0,
         open: 0,
         wins: 0,
@@ -1597,13 +1659,13 @@ export const useTradesByDay = (
         // Open trades count toward the day's total but carry no realized P&L.
         cur.open += 1;
       } else {
-        cur.pnlCents += convertCents(tot.returnCents, tradeFxRate(t, base, prices));
+        const rate = tradeFxRate(t, base, prices);
+        cur.pnlCents += convertCents(tot.returnCents, rate);
+        cur.capitalCents += convertCents(tot.entryTotalCents, rate);
         cur.count += 1;
         if (tot.status === "WIN") cur.wins += 1;
         else cur.losses += 1;
-        if (tot.returnPct != null) {
-          cur.returnPct = cur.returnPct + tot.returnPct;
-        }
+        cur.returnPct = cur.capitalCents > 0 ? cur.pnlCents / cur.capitalCents : 0;
       }
       out.set(key, cur);
     }

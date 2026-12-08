@@ -19,8 +19,16 @@ const SYMBOL_OVERRIDES: Record<string, string> = {
   "BRK.A": "BRK-A",
 };
 
+const YAHOO_TIMEOUT_MS = 15_000;
+
+function timeoutSignal(): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(YAHOO_TIMEOUT_MS)
+    : undefined;
+}
+
 export function toYahooSymbol(s: string): string {
-  return SYMBOL_OVERRIDES[s] ?? s;
+  return Object.hasOwn(SYMBOL_OVERRIDES, s) ? SYMBOL_OVERRIDES[s]! : s;
 }
 
 type YahooResponse = {
@@ -47,7 +55,7 @@ function normalizeQuoteCurrency(raw: string | null | undefined): {
   scale: number;
 } {
   if (!raw) return { currency: null, scale: 1 };
-  const major = MINOR_UNIT_CURRENCIES[raw];
+  const major = Object.hasOwn(MINOR_UNIT_CURRENCIES, raw) ? MINOR_UNIT_CURRENCIES[raw] : undefined;
   if (major) return { currency: major, scale: 0.01 };
   return { currency: raw.toUpperCase(), scale: 1 };
 }
@@ -87,7 +95,7 @@ export async function searchYahoo(query: string): Promise<YahooSearchHit[]> {
   const url = `/api/yahoo/v1/finance/search?q=${encodeURIComponent(
     query,
   )}&quotesCount=8&newsCount=0&listsCount=0`;
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: timeoutSignal() });
   if (!res.ok) throw new Error(`Yahoo search ${res.status}`);
   const json = (await res.json()) as YahooSearchResponse;
   return (json.quotes ?? [])
@@ -113,30 +121,40 @@ export async function fetchYahooDaily(
     toYahooSymbol(symbol),
   )}?range=${range}&interval=1d`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: timeoutSignal() });
   if (!res.ok) {
     throw new Error(`Yahoo ${res.status} for ${symbol}`);
   }
 
   const json = (await res.json()) as YahooResponse;
-  if (json.chart.error) {
+  if (json.chart?.error) {
     throw new Error(json.chart.error.description ?? "Yahoo error");
   }
 
-  const result = json.chart.result?.[0];
+  const result = json.chart?.result?.[0];
   if (!result) throw new Error(`No data for ${symbol}`);
 
   const { currency, scale } = normalizeQuoteCurrency(result.meta?.currency);
-  const times = result.timestamp;
-  const closes = result.indicators.quote[0]?.close ?? [];
-  const out: PricePoint[] = [];
+  const times = Array.isArray(result.timestamp) ? result.timestamp : [];
+  const closes = result.indicators?.quote?.[0]?.close ?? [];
+  // Deduplicate by YYYY-MM-DD (latest bar wins) — Yahoo sometimes appends a
+  // live-quote bar on the same UTC date as the latest daily bar, which would
+  // otherwise collapse 1D deltas to ~0% and violate Lightweight Charts' strict
+  // ascending-time invariant.
+  const byDate = new Map<string, number>();
 
   for (let i = 0; i < times.length; i++) {
+    const t = times[i];
     const c = closes[i];
-    if (c == null || !Number.isFinite(c)) continue;
-    const d = new Date(times[i]! * 1000);
-    out.push({ time: d.toISOString().slice(0, 10), value: c * scale });
+    if (t == null || !Number.isFinite(t) || c == null || !Number.isFinite(c)) continue;
+    const d = new Date(t * 1000);
+    if (Number.isNaN(d.getTime())) continue;
+    byDate.set(d.toISOString().slice(0, 10), c * scale);
   }
+
+  const out: PricePoint[] = [...byDate.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([time, value]) => ({ time, value }));
 
   return { points: out, currency };
 }
@@ -206,24 +224,24 @@ export async function fetchYahooIntraday(
     toYahooSymbol(symbol),
   )}?range=${range}&interval=${interval}&includePrePost=false`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: timeoutSignal() });
   if (!res.ok) {
     throw new Error(`Yahoo ${res.status} for ${symbol} intraday`);
   }
 
   const json = (await res.json()) as YahooResponse;
-  if (json.chart.error) {
+  if (json.chart?.error) {
     throw new Error(json.chart.error.description ?? "Yahoo intraday error");
   }
 
-  const result = json.chart.result?.[0];
+  const result = json.chart?.result?.[0];
   if (!result) throw new Error(`No intraday data for ${symbol}`);
 
   // Same pence→major normalization as the daily fetch so intraday value
   // reconstruction never mixes GBp with GBP.
   const { scale } = normalizeQuoteCurrency(result.meta?.currency);
-  const times = result.timestamp;
-  const closes = result.indicators.quote[0]?.close ?? [];
+  const times = Array.isArray(result.timestamp) ? result.timestamp : [];
+  const closes = result.indicators?.quote?.[0]?.close ?? [];
 
   // Return the full Yahoo response — the chart sets its visible range
   // to the trade window but keeps the rest available for zoom-out.
@@ -231,13 +249,15 @@ export async function fetchYahooIntraday(
   // have to change. The interval picker uses startKey's age to choose
   // the finest resolution that covers the oldest date in the window.)
   void endKey;
-  const out: IntradayPoint[] = [];
+  const byTime = new Map<number, number>();
   for (let i = 0; i < times.length; i++) {
+    const t = times[i];
     const c = closes[i];
-    if (c == null || !Number.isFinite(c)) continue;
-    const t = times[i]!;
-    out.push({ time: t, value: c * scale });
+    if (t == null || !Number.isFinite(t) || c == null || !Number.isFinite(c)) continue;
+    byTime.set(t, c * scale);
   }
 
-  return out;
+  return [...byTime.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([time, value]) => ({ time, value }));
 }
