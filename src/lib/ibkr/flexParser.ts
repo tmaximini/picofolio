@@ -21,6 +21,7 @@ import type {
   TradeExecution,
 } from "../trades";
 import { MINOR_UNIT_CURRENCIES } from "../fx";
+import { groupOptionStrategies } from "../optionStrategy";
 import { isUnknownExchange, yahooSymbolFor } from "./exchangeMap";
 
 export type ParsedExecution = {
@@ -320,7 +321,11 @@ function parseTradeElement(
   }
 
   const ocRaw = (el.getAttribute("openCloseIndicator") ?? "").toUpperCase();
-  const openClose = ocRaw === "O" || ocRaw === "C" ? (ocRaw as "O" | "C") : "";
+  // Option lifecycle events ($0 BookTrade expirations / assignments / exercises)
+  // always close an existing contract — never let an unlabeled expiry row start
+  // a phantom $0 trade when the opening fill fell outside the Flex window.
+  const openClose: "O" | "C" | "" =
+    ocRaw === "O" || ocRaw === "C" ? (ocRaw as "O" | "C") : isOptionEvent ? "C" : "";
 
   const ibOrderID = el.getAttribute("ibOrderID") ?? "";
 
@@ -650,7 +655,19 @@ function groupIntoTrades(execs: ParsedExecution[], warnings: string[] = []): Tra
   }
 
   const out: Trade[] = [];
+  const openingOrderIds = new Map<string, Set<string>>();
   let orphanCloses = 0;
+
+  const emitBucket = (symbol: string, side: Side, bucket: ParsedExecution[], forceOpen: boolean) => {
+    const trade = buildTradeFromBucket(symbol, side, bucket, forceOpen);
+    const openAction = side === "LONG" ? "BUY" : "SELL";
+    const ids = new Set<string>();
+    for (const ex of bucket) {
+      if (ex.action === openAction && ex.ibOrderID) ids.add(ex.ibOrderID);
+    }
+    if (ids.size > 0) openingOrderIds.set(trade.id, ids);
+    out.push(trade);
+  };
 
   for (const list of byKey.values()) {
     const symbol = list[0]!.symbol;
@@ -662,7 +679,7 @@ function groupIntoTrades(execs: ParsedExecution[], warnings: string[] = []): Tra
 
     const flush = (forceOpen: boolean) => {
       if (bucket.length === 0 || side == null) return;
-      out.push(buildTradeFromBucket(symbol, side, bucket, forceOpen));
+      emitBucket(symbol, side, bucket, forceOpen);
       bucket = [];
       side = null;
       netQty = 0;
@@ -696,7 +713,7 @@ function groupIntoTrades(execs: ParsedExecution[], warnings: string[] = []): Tra
         const closeFee = Math.round(ex.feeCents * (closeQty / ex.qty));
         const openFee = ex.feeCents - closeFee;
         bucket.push({ ...ex, qty: closeQty, feeCents: closeFee });
-        out.push(buildTradeFromBucket(symbol, side, bucket, false));
+        emitBucket(symbol, side, bucket, false);
 
         side = ex.action === "BUY" ? "LONG" : "SHORT";
         netQty = openQty;
@@ -713,7 +730,7 @@ function groupIntoTrades(execs: ParsedExecution[], warnings: string[] = []): Tra
         const closedSide = side;
         side = null;
         netQty = 0;
-        out.push(buildTradeFromBucket(symbol, closedSide, closedBucket, false));
+        emitBucket(symbol, closedSide, closedBucket, false);
       }
     }
 
@@ -727,7 +744,7 @@ function groupIntoTrades(execs: ParsedExecution[], warnings: string[] = []): Tra
       `Skipped ${orphanCloses} closing fill${orphanCloses === 1 ? "" : "s"} for positions opened before this statement's date range — their entry isn't in the statement, so P&L can't be computed.`,
     );
   }
-  return out;
+  return groupOptionStrategies(out, openingOrderIds).trades;
 }
 
 /**

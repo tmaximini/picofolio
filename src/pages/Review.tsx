@@ -7,6 +7,7 @@ import { TradeViewModal } from "@/features/trades/TradeViewModal";
 import { useHotkeys } from "@/lib/hotkeys";
 import { formatMoney, toneOf } from "@/lib/money";
 import { parseOccSymbol } from "@/lib/optionSymbol";
+import { formatStrategyBadge, isMultiLeg } from "@/lib/optionStrategy";
 import { isReviewed } from "@/lib/review";
 import { deriveTotals, tradeDateKey } from "@/lib/tradeMath";
 import {
@@ -194,8 +195,12 @@ export function Review() {
                   >
                     <span className={isReviewed(r) ? "reviewQueue__state reviewQueue__state--done" : "reviewQueue__state"} aria-label={isReviewed(r) ? "Reviewed" : "Not reviewed"} />
                     <span className="reviewQueue__sym">
-                      {opt ? opt.underlying : t.symbol}
-                      {opt && <small>{opt.type === "CALL" ? "C" : "P"}</small>}
+                      {isMultiLeg(t) ? t.symbol : opt ? opt.underlying : t.symbol}
+                      {isMultiLeg(t) ? (
+                        <small>{formatStrategyBadge(t.strategy)}</small>
+                      ) : (
+                        opt && <small>{opt.type === "CALL" ? "C" : "P"}</small>
+                      )}
                     </span>
                     <span className="reviewQueue__dots">
                       {dots.slice(0, 4).map((l) => (

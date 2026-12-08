@@ -142,6 +142,33 @@
 .reviewPanel__facts dd { margin: 0; font-size: var(--text-sm); color: var(--text-primary); }
 .reviewPanel__sub { display: block; margin-top: 2px; font-size: 11px; color: var(--text-tertiary); }
 
+.reviewLegs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: calc(var(--space-3) * -1) 0 var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.reviewLegs__row {
+  display: grid;
+  grid-template-columns: minmax(76px, auto) 42px 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+}
+.reviewLegs__tag {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.reviewLegs__tag--long { color: var(--text-primary); }
+.reviewLegs__tag--short { color: var(--text-secondary); }
+.reviewLegs__qty,
+.reviewLegs__px { color: var(--text-tertiary); }
+.reviewLegs__pnl { text-align: right; font-weight: 500; }
+
 .labelPicker__group + .labelPicker__group { margin-top: var(--space-4); }
 .labelPicker__title {
   margin-bottom: 8px;

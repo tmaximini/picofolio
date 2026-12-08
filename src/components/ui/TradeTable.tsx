@@ -9,8 +9,14 @@ import {
   formatHold,
   tradeDateKey,
   tradeOpenedKey,
+  tradeQty,
 } from "@/lib/tradeMath";
 import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
+import {
+  formatStrategyBadge,
+  formatStrategySummary,
+  isMultiLeg,
+} from "@/lib/optionStrategy";
 import { useLatestPrice, useLoadPrice } from "@/store/selectors";
 import { SortableTable } from "./SortableTable";
 
@@ -55,10 +61,7 @@ export function TradeTable({ trades, onRowClick, accountNameById }: TradeTablePr
       {
         id: "qty",
         header: "Qty",
-        accessorFn: (t) =>
-          t.executions
-            .filter((e) => (t.side === "LONG" ? e.action === "BUY" : e.action === "SELL"))
-            .reduce((s, e) => s + e.qty, 0),
+        accessorFn: (t) => tradeQty(t),
         ...rNum,
       },
       { id: "entry", header: "Entry", ...num },
@@ -115,9 +118,7 @@ function TradeRow({
     ? new Date(date).toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" })
     : "—";
 
-  const qty = trade.executions
-    .filter((e) => (trade.side === "LONG" ? e.action === "BUY" : e.action === "SELL"))
-    .reduce((s, e) => s + e.qty, 0);
+  const qty = tradeQty(trade);
 
   // ---- Unrealized P/L for OPEN stock trades ----
   // Options/futures/forex don't have a Yahoo price source, so we leave those
@@ -260,22 +261,33 @@ function SymbolCell({
   trade: Trade;
   marketBadge: string | undefined;
 }) {
-  const opt = trade.market === "OPTION" ? parseOccSymbol(trade.symbol) : null;
-  const primary = opt?.underlying ?? trade.symbol;
-  // Badge below already says CALL / PUT; drop the trailing word from the
-  // secondary text so it doesn't duplicate.
-  const secondary = opt ? formatOptionLabel(opt, { includeType: false }) : null;
-
-  // Per-option badge derived from the parsed OCC symbol; falls back to
-  // the market-level badge (FUT / CRYPTO / FX) for non-options.
-  const badgeLabel = opt ? opt.type : marketBadge;
-  const badgeVariant = opt
-    ? opt.type === "CALL"
-      ? "call"
-      : "put"
-    : marketBadge
-      ? trade.market.toLowerCase()
+  const multi = isMultiLeg(trade);
+  const opt = !multi && trade.market === "OPTION" ? parseOccSymbol(trade.symbol) : null;
+  const primary = multi ? trade.symbol : opt?.underlying ?? trade.symbol;
+  // Badge below already says CALL / PUT / SPREAD; drop the trailing word from
+  // the secondary text so it doesn't duplicate.
+  const secondary = multi
+    ? formatStrategySummary(trade.legs)
+    : opt
+      ? formatOptionLabel(opt, { includeType: false })
       : null;
+
+  // Per-option badge derived from the parsed OCC symbol (or strategy name for
+  // multi-leg trades); falls back to the market-level badge for non-options.
+  const badgeLabel = multi
+    ? formatStrategyBadge(trade.strategy)
+    : opt
+      ? opt.type
+      : marketBadge;
+  const badgeVariant = multi
+    ? "combo"
+    : opt
+      ? opt.type === "CALL"
+        ? "call"
+        : "put"
+      : marketBadge
+        ? trade.market.toLowerCase()
+        : null;
 
   return (
     <span className="tradeTable__symCell">

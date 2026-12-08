@@ -3,6 +3,12 @@ import { createPortal } from "react-dom";
 import { ExternalLink, Pencil, Share2, X } from "lucide-react";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import { contractMultiplier, formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
+import {
+  formatLegTag,
+  formatStrategyBadge,
+  formatStrategySummary,
+  isMultiLeg,
+} from "@/lib/optionStrategy";
 import { coalesceExecutions, deriveTotals, formatHold } from "@/lib/tradeMath";
 import {
   tradingViewChartUrl,
@@ -78,17 +84,29 @@ export function TradeViewModal({ tradeId, onClose }: TradeViewModalProps) {
               onClose();
             }}
             onSubmit={(data) => {
-              updateTrade(trade.id, {
-                market: data.market,
-                symbol: data.symbol,
-                side: data.side,
-                targetCents: data.targetCents,
-                stopCents: data.stopCents,
-                executions: data.executions,
-                notes: data.notes,
-                tags: data.tags,
-                confidence: data.confidence,
-              });
+              if (isMultiLeg(trade)) {
+                // Multi-leg strategy legs are broker-managed; keep legs/executions
+                // intact and save only the user-authored journal fields.
+                updateTrade(trade.id, {
+                  targetCents: data.targetCents,
+                  stopCents: data.stopCents,
+                  notes: data.notes,
+                  tags: data.tags,
+                  confidence: data.confidence,
+                });
+              } else {
+                updateTrade(trade.id, {
+                  market: data.market,
+                  symbol: data.symbol,
+                  side: data.side,
+                  targetCents: data.targetCents,
+                  stopCents: data.stopCents,
+                  executions: data.executions,
+                  notes: data.notes,
+                  tags: data.tags,
+                  confidence: data.confidence,
+                });
+              }
               onClose();
             }}
           />
@@ -103,7 +121,8 @@ export function TradeViewModal({ tradeId, onClose }: TradeViewModalProps) {
       ? "tradeView__pill tradeView__pill--side--long-active"
       : "tradeView__pill tradeView__pill--side--short";
 
-  const opt = trade.market === "OPTION" ? parseOccSymbol(trade.symbol) : null;
+  const multi = isMultiLeg(trade);
+  const opt = !multi && trade.market === "OPTION" ? parseOccSymbol(trade.symbol) : null;
 
   // Headline P/L: live unrealized for an OPEN stock position (current price vs
   // entry × qty × multiplier), realized for a closed trade.
@@ -144,14 +163,20 @@ export function TradeViewModal({ tradeId, onClose }: TradeViewModalProps) {
           <div className="tradeView__head">
             <div className="tradeView__symGroup">
               <TradeHeaderSymbol trade={trade} />
-              {opt && (
-                <span
-                  className={`tradeTable__marketBadge tradeTable__marketBadge--${
-                    opt.type === "CALL" ? "call" : "put"
-                  }`}
-                >
-                  {opt.type}
+              {multi ? (
+                <span className="tradeTable__marketBadge tradeTable__marketBadge--combo">
+                  {formatStrategyBadge(trade.strategy)}
                 </span>
+              ) : (
+                opt && (
+                  <span
+                    className={`tradeTable__marketBadge tradeTable__marketBadge--${
+                      opt.type === "CALL" ? "call" : "put"
+                    }`}
+                  >
+                    {opt.type}
+                  </span>
+                )
               )}
               {headlineCents != null && (
                 <span
@@ -189,7 +214,9 @@ export function TradeViewModal({ tradeId, onClose }: TradeViewModalProps) {
                 </span>
               )}
               <span className="tradeView__pill">{trade.market}</span>
-              <span className={sidePillClass}>{trade.side}</span>
+              <span className={sidePillClass}>
+                {multi ? (trade.side === "LONG" ? "DEBIT" : "CREDIT") : trade.side}
+              </span>
             </div>
           </div>
 
@@ -408,6 +435,24 @@ function TradingViewEmbed({ trade }: { trade: import("@/lib/trades").Trade }) {
 }
 
 function TradeHeaderSymbol({ trade }: { trade: import("@/lib/trades").Trade }) {
+  if (isMultiLeg(trade)) {
+    return (
+      <span style={{ display: "inline-flex", flexDirection: "column", gap: 2 }}>
+        <span className="tradeView__sym">{trade.symbol}</span>
+        <span
+          style={{
+            color: "var(--text-tertiary)",
+            fontSize: "var(--text-xs)",
+            fontFamily: "var(--font-mono)",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {trade.strategy ? `${trade.strategy} · ` : ""}
+          {formatStrategySummary(trade.legs)}
+        </span>
+      </span>
+    );
+  }
   const opt = trade.market === "OPTION" ? parseOccSymbol(trade.symbol) : null;
   if (!opt) {
     return <span className="tradeView__sym">{trade.symbol}</span>;
@@ -430,25 +475,14 @@ function TradeHeaderSymbol({ trade }: { trade: import("@/lib/trades").Trade }) {
 }
 
 function ExecutionList({ trade }: { trade: import("@/lib/trades").Trade }) {
-  // Coalesce IBKR slot fills (same time + price + action) into single rows.
-  const execs = coalesceExecutions(trade.executions);
   const currency = trade.currency ?? "USD";
-  if (execs.length === 0) return null;
-
+  const multi = isMultiLeg(trade);
   const tot = deriveTotals(trade);
   const isOpen = tot.status === "OPEN";
-  // Hold spans open → close (closed) or open → now (open).
   const holdMs =
     isOpen && tot.openedAt != null
       ? Date.now() - new Date(tot.openedAt).getTime()
       : tot.holdMs;
-
-  // Drop the hold marker before the first closing execution (so it sits
-  // between the buy and the sell); for an open trade there's no close, so it
-  // goes after the last row (under the buy).
-  const openingAction = trade.side === "LONG" ? "BUY" : "SELL";
-  const closeIdx = execs.findIndex((e) => e.action !== openingAction);
-  const insertAt = closeIdx === -1 ? execs.length : closeIdx;
 
   const fmtTime = (iso: string) => {
     const d = new Date(iso);
@@ -460,6 +494,69 @@ function ExecutionList({ trade }: { trade: import("@/lib/trades").Trade }) {
       hour12: true,
     });
   };
+
+  if (multi) {
+    const multiExpiries =
+      new Set(trade.legs.map((l) => parseOccSymbol(l.symbol)?.expiry ?? "")).size > 1;
+    const rows = trade.legs
+      .flatMap((leg) => {
+        const tag = formatLegTag(leg, multiExpiries);
+        const openAction = leg.side === "LONG" ? "BUY" : "SELL";
+        return coalesceExecutions(leg.executions).map((ex) => ({
+          ex,
+          tag,
+          isClose: ex.action !== openAction,
+        }));
+      })
+      .sort((a, b) => a.ex.at.localeCompare(b.ex.at));
+    if (rows.length === 0) return null;
+    const closeIdx = rows.findIndex((r) => r.isClose);
+    const insertAt = closeIdx === -1 ? rows.length : closeIdx;
+
+    return (
+      <div className="execList">
+        {rows.map(({ ex, tag }, i) => {
+          const dotClass =
+            ex.action === "BUY" ? "execList__dot--buy" : "execList__dot--sell";
+          return (
+            <Fragment key={`${tag}-${ex.id}`}>
+              {i === insertAt && holdMs != null && (
+                <HoldMarker ms={holdMs} open={isOpen} />
+              )}
+              <div className="execList__row">
+                <span className={`execList__dot ${dotClass}`}>{ex.action[0]}</span>
+                <span className="execList__time">{fmtTime(ex.at)}</span>
+                <span className="execList__leg num">{tag}</span>
+                <span className="execList__action">{ex.action}</span>
+                <span className="execList__qty num">{ex.qty.toLocaleString("en-US")}</span>
+                <span className="execList__at">@</span>
+                <span className="execList__price num">
+                  {formatMoney(ex.priceCents, currency)}
+                </span>
+                <span className="execList__total num">
+                  = {formatMoney(ex.qty * ex.priceCents * 100, currency)}
+                </span>
+              </div>
+            </Fragment>
+          );
+        })}
+        {insertAt === rows.length && holdMs != null && (
+          <HoldMarker ms={holdMs} open={isOpen} />
+        )}
+      </div>
+    );
+  }
+
+  // Coalesce IBKR slot fills (same time + price + action) into single rows.
+  const execs = coalesceExecutions(trade.executions);
+  if (execs.length === 0) return null;
+
+  // Drop the hold marker before the first closing execution (so it sits
+  // between the buy and the sell); for an open trade there's no close, so it
+  // goes after the last row (under the buy).
+  const openingAction = trade.side === "LONG" ? "BUY" : "SELL";
+  const closeIdx = execs.findIndex((e) => e.action !== openingAction);
+  const insertAt = closeIdx === -1 ? execs.length : closeIdx;
 
   return (
     <div className="execList">

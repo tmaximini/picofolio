@@ -3,8 +3,22 @@ import { ArrowUpRight, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 import { Button, ConfirmButton, Kbd } from "@/components/primitives";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
+import {
+  formatLegTag,
+  formatStrategyBadge,
+  formatStrategySummary,
+  isMultiLeg,
+  legOpeningQty,
+} from "@/lib/optionStrategy";
 import { isReviewed, type TradeReview } from "@/lib/review";
-import { deriveTotals, formatHold, tradeDateKey, tradeOpenedKey } from "@/lib/tradeMath";
+import {
+  deriveLegTotals,
+  deriveTotals,
+  formatHold,
+  tradeDateKey,
+  tradeOpenedKey,
+  tradeQty,
+} from "@/lib/tradeMath";
 import type { Trade } from "@/lib/trades";
 import { LabelPicker } from "./LabelPicker";
 
@@ -30,24 +44,61 @@ export const ReviewPanel = forwardRef<HTMLTextAreaElement, ReviewPanelProps>(fun
   noteRef,
 ) {
   const tot = deriveTotals(trade);
-  const opt = parseOccSymbol(trade.symbol);
+  const multi = isMultiLeg(trade);
+  const opt = multi ? null : parseOccSymbol(trade.symbol);
   const currency = trade.currency ?? "USD";
   const tone = toneOf(tot.returnCents);
   const done = isReviewed(review);
-  // Size traded: the opening side's quantity (for a closed trade it equals
-  // what was sold/covered). Options count contracts, everything else shares.
-  const openAction = trade.side === "LONG" ? "BUY" : "SELL";
-  const qty = trade.executions.filter((e) => e.action === openAction).reduce((n, e) => n + e.qty, 0);
-  const unit = opt ? (qty === 1 ? "contract" : "contracts") : qty === 1 ? "share" : "shares";
+  // Size traded: spread count for multi-leg strategies, opening side qty otherwise.
+  const qty = tradeQty(trade);
+  const unit = multi
+    ? qty === 1
+      ? "spread"
+      : "spreads"
+    : opt
+      ? qty === 1
+        ? "contract"
+        : "contracts"
+      : qty === 1
+        ? "share"
+        : "shares";
+
+  const sizeSub = multi
+    ? tot.isCredit
+      ? tot.riskBasisCents && tot.riskBasisCents !== tot.entryTotalCents
+        ? `${formatMoney(tot.entryTotalCents, currency, true)} cr · ${formatMoney(tot.riskBasisCents, currency, true)} risk`
+        : `${formatMoney(tot.entryTotalCents, currency, true)} credit`
+      : `${formatMoney(tot.entryTotalCents, currency, true)} debit`
+    : `${formatMoney(tot.entryTotalCents, currency, true)} in`;
+
+  const multiExpiries = multi
+    ? new Set(trade.legs.map((l) => parseOccSymbol(l.symbol)?.expiry ?? "")).size > 1
+    : false;
 
   return (
     <section className="reviewPanel">
       <header className="reviewPanel__head">
         <div className="reviewPanel__id">
-          <span className="reviewPanel__sym">{opt ? opt.underlying : trade.symbol}</span>
-          {opt && <span className={`tradeTable__marketBadge tradeTable__marketBadge--${opt.type === "CALL" ? "call" : "put"}`}>{opt.type}</span>}
-          <span className="reviewPanel__side">{trade.side === "LONG" ? "Long" : "Short"}</span>
-          {opt && <span className="reviewPanel__opt">{formatOptionLabel(opt, { includeType: false })}</span>}
+          <span className="reviewPanel__sym">{multi ? trade.symbol : opt ? opt.underlying : trade.symbol}</span>
+          {multi ? (
+            <span className="tradeTable__marketBadge tradeTable__marketBadge--combo">
+              {formatStrategyBadge(trade.strategy)}
+            </span>
+          ) : (
+            opt && (
+              <span className={`tradeTable__marketBadge tradeTable__marketBadge--${opt.type === "CALL" ? "call" : "put"}`}>
+                {opt.type}
+              </span>
+            )
+          )}
+          <span className="reviewPanel__side">
+            {multi ? trade.strategy ?? "Combo" : trade.side === "LONG" ? "Long" : "Short"}
+          </span>
+          {multi ? (
+            <span className="reviewPanel__opt">{formatStrategySummary(trade.legs)}</span>
+          ) : (
+            opt && <span className="reviewPanel__opt">{formatOptionLabel(opt, { includeType: false })}</span>
+          )}
         </div>
         <span className="reviewPanel__pos num">
           {position.index + 1} / {position.total}
@@ -82,11 +133,11 @@ export const ReviewPanel = forwardRef<HTMLTextAreaElement, ReviewPanelProps>(fun
           <dt>Size</dt>
           <dd className="num">
             {qty.toLocaleString("en-US")} {unit}
-            <span className="reviewPanel__sub">{formatMoney(tot.entryTotalCents, currency, true)} in</span>
+            <span className="reviewPanel__sub">{sizeSub}</span>
           </dd>
         </div>
         <div>
-          <dt>Entry → exit</dt>
+          <dt>{multi ? "Net entry → exit" : "Entry → exit"}</dt>
           <dd className="num">
             {tot.avgEntryCents != null ? formatMoney(tot.avgEntryCents, currency) : "—"} →{" "}
             {tot.avgExitCents != null ? formatMoney(tot.avgExitCents, currency) : "—"}
@@ -97,6 +148,30 @@ export const ReviewPanel = forwardRef<HTMLTextAreaElement, ReviewPanelProps>(fun
           <dd>{trade.tags.length ? trade.tags.map((t) => `#${t}`).join(" ") : "—"}</dd>
         </div>
       </dl>
+
+      {multi && (
+        <div className="reviewLegs" aria-label="Strategy legs">
+          {trade.legs.map((leg) => {
+            const lt = deriveLegTotals(leg);
+            const legTone = toneOf(lt.returnCents);
+            return (
+              <div className="reviewLegs__row num" key={leg.symbol}>
+                <span className={`reviewLegs__tag reviewLegs__tag--${leg.side.toLowerCase()}`}>
+                  {formatLegTag(leg, multiExpiries)}
+                </span>
+                <span className="reviewLegs__qty">×{legOpeningQty(leg)}</span>
+                <span className="reviewLegs__px">
+                  {lt.avgEntryCents != null ? formatMoney(lt.avgEntryCents, currency) : "—"} →{" "}
+                  {lt.avgExitCents != null ? formatMoney(lt.avgExitCents, currency) : "—"}
+                </span>
+                <span className={`reviewLegs__pnl tone-${legTone}`}>
+                  {formatMoney(lt.returnCents, currency)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <LabelPicker selected={review?.labelIds ?? []} onToggle={onToggleLabel} />
 

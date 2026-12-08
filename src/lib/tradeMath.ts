@@ -4,8 +4,14 @@
  * tables, modals, stats. Single source of truth.
  */
 
-import type { Side, Trade, TradeExecution, TradeStatus } from "./trades";
-import { contractMultiplier } from "./optionSymbol";
+import type { Side, Trade, TradeExecution, TradeLeg, TradeStatus } from "./trades";
+import { contractMultiplier, OPTION_MULTIPLIER } from "./optionSymbol";
+import {
+  definedCreditMaxRiskCents,
+  isMultiLeg,
+  legOpeningQty,
+  strategySpreadQty,
+} from "./optionStrategy";
 import { fxRateOnOrBefore, latestFxRate, type FxSeriesSource } from "./fx";
 
 /**
@@ -28,9 +34,11 @@ export function riskReward(
 }
 
 export type TradeTotals = {
-  /** Sum of opening-side executions (BUY for LONG, SELL for SHORT), priceCents × qty. */
+  /** Sum of opening-side executions (BUY for LONG, SELL for SHORT), priceCents × qty.
+   *  For multi-leg strategies: net debit paid or net credit received at open. */
   entryTotalCents: number;
-  /** Sum of closing-side executions (SELL for LONG, BUY for SHORT). 0 if still open. */
+  /** Sum of closing-side executions (SELL for LONG, BUY for SHORT). 0 if still open.
+   *  For multi-leg strategies: net exit value across legs. */
   exitTotalCents: number;
   /** Total fees across all executions. */
   feeCents: number;
@@ -53,10 +61,61 @@ export type TradeTotals = {
   rMultiple: number | null;
   /** Derived: OPEN | WIN | LOSS. */
   status: TradeStatus;
+  /** Multi-leg strategies only: true when opened for a net credit. */
+  isCredit?: boolean;
+  /** Multi-leg strategies only: capital at risk used as the return % denominator
+   *  (net debit for debit spreads; width − credit for defined-risk credit spreads). */
+  riskBasisCents?: number;
 };
 
-export function deriveTotals(trade: Trade): TradeTotals {
-  const openingAction = trade.side === "LONG" ? "BUY" : "SELL";
+export type LegTotals = {
+  openingQty: number;
+  closingQty: number;
+  positionQty: number;
+  entryTotalCents: number;
+  exitTotalCents: number;
+  avgEntryCents: number | null;
+  avgExitCents: number | null;
+  feeCents: number;
+  returnCents: number;
+  openedAt: string | null;
+  lastClosingAt: string | null;
+  status: TradeStatus;
+};
+
+/** Single source of truth for display quantity: spread count for multi-leg
+ *  strategies (e.g. 4 for a 4×4 vertical), opening-side qty otherwise. */
+export function tradeQty(trade: Trade): number {
+  if (isMultiLeg(trade)) return strategySpreadQty(trade.legs);
+  return legOpeningQty(trade);
+}
+
+/** Per-leg derived totals — used by multi-leg `deriveTotals` and leg breakdowns. */
+export function deriveLegTotals(leg: TradeLeg): LegTotals {
+  const tot = deriveSingleLeg(leg.symbol, leg.side, leg.executions);
+  return {
+    openingQty: tot.openingQty,
+    closingQty: tot.closingQty,
+    positionQty: tot.positionQty,
+    entryTotalCents: tot.entryTotalCents,
+    exitTotalCents: tot.exitTotalCents,
+    avgEntryCents: tot.avgEntryCents,
+    avgExitCents: tot.avgExitCents,
+    feeCents: tot.feeCents,
+    returnCents: tot.returnCents,
+    openedAt: tot.openedAt,
+    lastClosingAt: tot.lastClosingAt,
+    status: tot.status,
+  };
+}
+
+function deriveSingleLeg(
+  symbol: string,
+  side: Side,
+  executions: TradeExecution[],
+  stopCents?: number,
+): TradeTotals & { openingQty: number; closingQty: number; lastClosingAt: string | null } {
+  const openingAction = side === "LONG" ? "BUY" : "SELL";
 
   let openingQty = 0;
   let openingNotionalCents = 0;
@@ -68,7 +127,7 @@ export function deriveTotals(trade: Trade): TradeTotals {
   let firstOpeningAt: string | null = null;
   let lastClosingAt: string | null = null;
 
-  for (const ex of trade.executions) {
+  for (const ex of executions) {
     feeCents += ex.feeCents;
     const notional = ex.qty * ex.priceCents;
     if (ex.action === openingAction) {
@@ -89,7 +148,7 @@ export function deriveTotals(trade: Trade): TradeTotals {
 
   // Options settle per 100-share contract: monetary totals scale by the
   // contract multiplier while the per-share price (avgEntry/avgExit) does not.
-  const mult = contractMultiplier(trade.symbol);
+  const mult = contractMultiplier(symbol);
 
   const avgEntryCents = openingQty > 0 ? Math.round(openingNotionalCents / openingQty) : null;
   const avgExitCents = closingQty > 0 ? Math.round(closingNotionalCents / closingQty) : null;
@@ -108,7 +167,7 @@ export function deriveTotals(trade: Trade): TradeTotals {
 
   let returnCents = 0;
   if (matchedQty > 0) {
-    const sideSign = trade.side === "LONG" ? 1 : -1;
+    const sideSign = side === "LONG" ? 1 : -1;
     // On partial closes, allocate opening fees proportionally to the closed slice;
     // once fully closed, all fees apply.
     const matchedFeeCents =
@@ -130,14 +189,14 @@ export function deriveTotals(trade: Trade): TradeTotals {
 
   let rMultiple: number | null = null;
   if (
-    trade.stopCents != null &&
+    stopCents != null &&
     avgEntryCents != null &&
     matchedQty > 0
   ) {
     const riskPerShare =
-      trade.side === "LONG"
-        ? avgEntryCents - trade.stopCents
-        : trade.stopCents - avgEntryCents;
+      side === "LONG"
+        ? avgEntryCents - stopCents
+        : stopCents - avgEntryCents;
     const initialRisk = riskPerShare * matchedQty * mult;
     if (initialRisk > 0) {
       rMultiple = returnCents / initialRisk;
@@ -145,7 +204,7 @@ export function deriveTotals(trade: Trade): TradeTotals {
   }
 
   let status: TradeStatus;
-  if (trade.executions.length === 0 || positionQty > 0) status = "OPEN";
+  if (executions.length === 0 || positionQty > 0) status = "OPEN";
   else if (returnCents > 0) status = "WIN";
   else status = "LOSS";
 
@@ -162,7 +221,104 @@ export function deriveTotals(trade: Trade): TradeTotals {
     openedAt: firstOpeningAt,
     rMultiple,
     status,
+    openingQty,
+    closingQty,
+    lastClosingAt,
   };
+}
+
+function deriveMultiLegTotals(trade: Trade & { legs: TradeLeg[] }): TradeTotals {
+  const legTotals = trade.legs.map((leg) => ({
+    leg,
+    tot: deriveLegTotals(leg),
+  }));
+
+  let feeCents = 0;
+  let netOpenDebitCents = 0;
+  let netCloseCreditCents = 0;
+  let realizedSumCents = 0;
+  let firstOpeningAt: string | null = null;
+  let lastClosingAt: string | null = null;
+  let allClosed = true;
+  let maxOpenQty = 0;
+
+  for (const { leg, tot } of legTotals) {
+    feeCents += tot.feeCents;
+    realizedSumCents += tot.returnCents;
+    netOpenDebitCents += leg.side === "LONG" ? tot.entryTotalCents : -tot.entryTotalCents;
+    netCloseCreditCents += leg.side === "LONG" ? tot.exitTotalCents : -tot.exitTotalCents;
+    if (tot.openedAt != null && (firstOpeningAt == null || tot.openedAt < firstOpeningAt)) {
+      firstOpeningAt = tot.openedAt;
+    }
+    if (tot.lastClosingAt != null && (lastClosingAt == null || tot.lastClosingAt > lastClosingAt)) {
+      lastClosingAt = tot.lastClosingAt;
+    }
+    if (tot.openingQty === 0 || tot.positionQty > 0) {
+      allClosed = false;
+      maxOpenQty = Math.max(maxOpenQty, Math.max(1, tot.positionQty));
+    }
+  }
+
+  const isCredit = netOpenDebitCents < 0;
+  const spreadQty = strategySpreadQty(trade.legs);
+  const entryTotalCents = Math.abs(netOpenDebitCents);
+  const exitTotalCents = allClosed ? Math.abs(netCloseCreditCents) : 0;
+
+  const avgEntryCents =
+    spreadQty > 0 ? Math.round(entryTotalCents / (spreadQty * OPTION_MULTIPLIER)) : null;
+  const avgExitCents =
+    allClosed && spreadQty > 0
+      ? Math.round(
+          (isCredit ? -netCloseCreditCents : netCloseCreditCents) /
+            (spreadQty * OPTION_MULTIPLIER),
+        )
+      : null;
+
+  const returnCents = allClosed ? realizedSumCents : 0;
+  const riskBasisCents = isCredit
+    ? definedCreditMaxRiskCents(trade.legs, entryTotalCents) ?? entryTotalCents
+    : entryTotalCents;
+  const returnPct =
+    allClosed && riskBasisCents > 0 ? returnCents / riskBasisCents : null;
+
+  const holdMs =
+    allClosed && firstOpeningAt && lastClosingAt
+      ? new Date(lastClosingAt).getTime() - new Date(firstOpeningAt).getTime()
+      : null;
+
+  const status: TradeStatus = !allClosed
+    ? "OPEN"
+    : returnCents > 0
+      ? "WIN"
+      : "LOSS";
+
+  return {
+    entryTotalCents,
+    exitTotalCents,
+    feeCents,
+    returnCents,
+    returnPct,
+    positionQty: allClosed ? 0 : maxOpenQty,
+    avgEntryCents,
+    avgExitCents,
+    holdMs,
+    openedAt: firstOpeningAt,
+    rMultiple: null,
+    status,
+    isCredit,
+    riskBasisCents,
+  };
+}
+
+export function deriveTotals(trade: Trade): TradeTotals {
+  if (isMultiLeg(trade)) return deriveMultiLegTotals(trade);
+  const { openingQty: _o, closingQty: _c, lastClosingAt: _l, ...totals } = deriveSingleLeg(
+    trade.symbol,
+    trade.side,
+    trade.executions,
+    trade.stopCents,
+  );
+  return totals;
 }
 
 /**
