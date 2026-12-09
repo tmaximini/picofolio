@@ -64,8 +64,8 @@ const FAQ: { q: string; a: string }[] = [
     a: "Create a Flex Query and a Flex Web Service token in IBKR Client Portal, then paste both into Picofolio's Settings. Picofolio pulls the statement when you sync. Access is read-only: it can't place orders or move money.",
   },
   {
-    q: "Does it handle options, multi-leg spreads and non-US stocks?",
-    a: "Yes. Stocks and ETFs on major exchanges show in their native currency and convert into your base currency at daily FX rates. Multi-leg option strategies from IBKR (vertical spreads, iron condors, straddles, butterflies, calendars) group automatically into one trade with net P&L and defined-risk return %. Open options can be marked live with your own MarketData.app key.",
+    q: "Does it handle options, futures, multi-leg spreads and non-US stocks?",
+    a: "Yes. Stocks and ETFs on major exchanges show in their native currency and convert into your base currency at daily FX rates. Futures and futures options from IBKR preserve their contract multipliers (ES ×50, NQ ×20, MES ×5) while keeping notional exposure separate from cash equity. Multi-leg option strategies (vertical spreads, iron condors, straddles, butterflies, calendars) group automatically into one trade with net P&L and defined-risk return %. Open equity options can be marked live with your own MarketData.app key.",
   },
   {
     q: "Is there a desktop app?",
@@ -85,10 +85,11 @@ const FAQ_JSONLD = JSON.stringify({
 
 const SPECS: { k: string; v: string }[] = [
   { k: "Broker sync", v: "Interactive Brokers (Flex Query)" },
-  { k: "Manual entry", v: "Any stock, ETF, or option from any broker" },
+  { k: "Manual entry", v: "Any stock, ETF, option, or future from any broker" },
   { k: "Accounts", v: "One trading book plus N long-term accounts, one switcher" },
-  { k: "Positions", v: "Stocks, ETFs, and options across major exchanges" },
+  { k: "Positions", v: "Stocks, ETFs, options, and futures across major exchanges" },
   { k: "Option spreads", v: "Verticals, iron condors, straddles, and calendars grouped as one trade" },
+  { k: "Futures", v: "IBKR contract multipliers (ES, NQ, MES, GC, FOPs) with notional kept out of cash equity" },
   { k: "Currencies", v: "Native listing prices converted at daily FX into your base" },
   { k: "Option marks", v: "Live option quotes via MarketData.app (bring your own key)" },
   { k: "Journal", v: "Setups, tags, and notes per trade or session" },
@@ -232,9 +233,9 @@ export function Landing({ mode }: LandingProps) {
 
             <p className="hero__sub">
               Keep your active trading journal and long-term holdings in one fast,
-              keyboard-driven desk. Syncs read-only with Interactive Brokers, groups
-              multi-leg option spreads automatically, and stores everything locally in
-              your browser.
+              keyboard-driven desk. Syncs read-only with Interactive Brokers across
+              stocks, options, multi-leg spreads, and futures — stored locally in your
+              browser.
             </p>
 
             <div className="hero__ctas">

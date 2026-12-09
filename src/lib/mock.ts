@@ -60,6 +60,9 @@ export type Holding = {
   /** ISO 4217 currency the position's prices are denominated in. Absent =
    *  USD, or inferred from the Yahoo quote currency for manual holdings. */
   currency?: string;
+  /** Contract multiplier from broker (e.g. 50 for ES, 20 for NQ, 100 for options).
+   *  Absent = derived from symbol (100 for OCC options, 1 otherwise). */
+  multiplier?: number;
 };
 
 export type WeekBar = {

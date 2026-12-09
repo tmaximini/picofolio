@@ -77,6 +77,10 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
 
   const opt = parseOccSymbol(holding.symbol);
   const isOption = opt != null;
+  const isFuture = holding.market === "FUTURE";
+  const isContract = isOption || isFuture || holding.market === "OPTION";
+  const isBrokerMarked = holding.market != null && holding.market !== "STOCK" && !isOption;
+  const mult = contractMultiplier(holding.symbol, holding.multiplier);
 
   // Equities price via Yahoo; open options via MarketData.app. Both sets of
   // hooks run unconditionally (hooks rules) — we pick the active source below.
@@ -95,7 +99,7 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
   // clunky connect-the-dots of daily closes. One fetch (~1 month of 5-min
   // bars) covers both 1W and 1M; we slice it per range. Options have no
   // intraday feed — they stay on the daily/MarketData series.
-  const wantsIntraday = !isOption && (range === "1W" || range === "1M");
+  const wantsIntraday = !isOption && !isBrokerMarked && (range === "1W" || range === "1M");
   const loadIntraday = useLoadIntraday();
   const todayKey = useMemo(() => new Date().toISOString().slice(0, 10), []);
   // today-7 maps to the valid 5m/1mo window (~30 days). One fetch covers both
@@ -125,8 +129,8 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
 
   useEffect(() => {
     if (isOption) loadOptionPrice(holding.symbol);
-    else loadPrice(holding.symbol);
-  }, [isOption, loadOptionPrice, loadPrice, holding.symbol]);
+    else if (!isBrokerMarked) loadPrice(holding.symbol);
+  }, [isOption, isBrokerMarked, loadOptionPrice, loadPrice, holding.symbol]);
 
   // Prefer the intraday series for short ranges. While it's in flight we
   // show a quiet loading state rather than the daily closes — the entrance
@@ -150,9 +154,10 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
   const unrealizedTone = unrealizedCents == null ? "neutral" : toneOf(unrealizedCents);
 
   // Total cost basis = qty × avg unit cost × contract multiplier (×100 for
-  // options). Mirrors how Mkt Value scales, so Mkt Value − Cost Basis = Unrealized.
+  // options, product multiplier for futures). Mirrors how Value scales, so
+  // Value − Cost Basis = Unrealized.
   const costBasisCents = Math.round(
-    holding.qty * holding.avgCostCents * contractMultiplier(holding.symbol),
+    holding.qty * holding.avgCostCents * mult,
   );
 
   return (
@@ -170,7 +175,9 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
           <Tabs<Range> value={range} onChange={selectRange} options={RANGES} />
         </div>
 
-        {isOption && optErrorKind === "no-token" ? (
+        {isBrokerMarked ? (
+          <ChartFallback>Broker-marked contract — live chart unavailable</ChartFallback>
+        ) : isOption && optErrorKind === "no-token" ? (
           <OptionPricingHint />
         ) : isOption && optErrorKind != null ? (
           // Missing/renamed contract (corporate action) or a transient fetch
@@ -194,9 +201,12 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
 
       <div className="holdingDetail__side">
         <StatLine
-          label={isOption ? "Contracts" : "Shares"}
+          label={isContract ? "Contracts" : "Shares"}
           value={holding.qty.toLocaleString("en-US")}
         />
+        {mult !== 1 && (
+          <StatLine label="Multiplier" value={`×${mult.toLocaleString("en-US")}`} />
+        )}
         <StatLine
           label="Last"
           value={unitPriceCents != null ? formatMoney(unitPriceCents, currency) : "—"}
@@ -204,7 +214,7 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
         <StatLine label="Avg Cost" value={formatMoney(holding.avgCostCents, currency)} />
         <StatLine label="Cost Basis" value={formatMoney(costBasisCents, currency)} />
         <StatLine
-          label="Mkt Value"
+          label={isFuture ? "Notional" : "Mkt Value"}
           value={valueCents != null ? formatMoney(valueCents, baseCurrency) : "—"}
         />
         <StatLine

@@ -38,6 +38,7 @@ type FormState = {
   market: Market;
   symbol: string;
   side: Side;
+  multiplier: string;
   entry: string;
   target: string;
   stop: string;
@@ -78,6 +79,7 @@ function initialFromTrade(trade?: Trade, prefill?: TradePrefill): FormState {
       market: prefill?.market ?? "STOCK",
       symbol: prefill?.symbol ?? "",
       side: prefill?.side ?? "LONG",
+      multiplier: "",
       entry: centsToDollars(prefill?.entryCents),
       target: centsToDollars(prefill?.targetCents),
       stop: centsToDollars(prefill?.stopCents),
@@ -104,6 +106,7 @@ function initialFromTrade(trade?: Trade, prefill?: TradePrefill): FormState {
     market: trade.market,
     symbol: trade.symbol,
     side: trade.side,
+    multiplier: trade.multiplier != null ? String(trade.multiplier) : "",
     entry: entryExec ? centsToDollars(entryExec.priceCents) : "",
     target: centsToDollars(trade.targetCents),
     stop: centsToDollars(trade.stopCents),
@@ -132,6 +135,7 @@ type TradeFormProps = {
     market: Market;
     symbol: string;
     side: Side;
+    multiplier?: number;
     targetCents?: number;
     stopCents?: number;
     executions: TradeExecution[];
@@ -295,10 +299,19 @@ export function TradeForm({
         ? (parseInt(form.confidence, 10) as 1 | 2 | 3 | 4 | 5)
         : undefined;
 
+    const multRaw = parseFloat(form.multiplier);
+    const multiplier =
+      (form.market === "FUTURE" || form.market === "OPTION") &&
+      Number.isFinite(multRaw) &&
+      multRaw > 0
+        ? multRaw
+        : undefined;
+
     onSubmit({
       market: form.market,
       symbol: sym,
       side: form.side,
+      multiplier,
       targetCents: form.target ? dollarsToCents(form.target) : undefined,
       stopCents: form.stop ? dollarsToCents(form.stop) : undefined,
       executions,
@@ -406,6 +419,26 @@ export function TradeForm({
             </div>
           </div>
         </div>
+
+        {(form.market === "FUTURE" || form.market === "OPTION") && (
+          <div className="tradeForm__field">
+            <label className="tradeForm__label">
+              Contract multiplier{" "}
+              <span style={{ color: "var(--text-tertiary)", fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>
+                {form.market === "FUTURE"
+                  ? "(e.g. 50 for ES, 20 for NQ, 5 for MES)"
+                  : "(default 100 for US equity options)"}
+              </span>
+            </label>
+            <input
+              className="tradeForm__input num"
+              value={form.multiplier}
+              onChange={(e) => setForm({ ...form, multiplier: e.target.value })}
+              placeholder={form.market === "FUTURE" ? "50" : "100"}
+              inputMode="decimal"
+            />
+          </div>
+        )}
 
         <div className="tradeForm__row tradeForm__row--levels">
           <div className="tradeForm__field">

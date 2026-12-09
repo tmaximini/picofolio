@@ -50,6 +50,8 @@ export type TradeChartData = {
   isOpen: boolean;
   /** Closed option trades are valued from fills — no price series exists. */
   closedOption: boolean;
+  /** Futures and non-OCC futures options (FOP) have no Yahoo/MarketData chart feed. */
+  brokerMarked: boolean;
   /** Resolved chart points (intraday or daily); null while unavailable. */
   points: { time: Time; value: number }[] | null;
   loading: boolean;
@@ -193,16 +195,19 @@ export function useTradeChartData(trade: Trade): TradeChartData {
 
   // Closed option trades are valued from IBKR fills — never an external call.
   const closedOption = isOption && !isOpen;
+  // Futures and futures options (FOP, non-OCC) never route to Yahoo or MarketData.
+  const brokerMarked =
+    trade.market === "FUTURE" || (isOption && parseOccSymbol(trade.symbol) == null);
 
   // ---- Intraday flow ----
   const loadIntraday = useLoadIntraday();
   const intraEntry = useIntradayEntry(trade.symbol, intraStartKey, intraEndKey);
 
   useEffect(() => {
-    if (isIntraday && intraStartKey && intraEndKey) {
+    if (!brokerMarked && isIntraday && intraStartKey && intraEndKey) {
       loadIntraday(trade.symbol, intraStartKey, intraEndKey);
     }
-  }, [isIntraday, intraStartKey, intraEndKey, trade.symbol, loadIntraday]);
+  }, [brokerMarked, isIntraday, intraStartKey, intraEndKey, trade.symbol, loadIntraday]);
 
   // ---- Daily flow (equities via Yahoo, open options via MarketData.app) ----
   const loadPrice = useLoadPrice();
@@ -218,6 +223,7 @@ export function useTradeChartData(trade: Trade): TradeChartData {
 
   const multiLeg = isMultiLeg(trade);
   useEffect(() => {
+    if (brokerMarked) return;
     if (isOption) {
       // Only single-leg OPEN option positions are marked from MarketData.
       // Closed options and multi-leg strategies render from IBKR fills.
@@ -225,19 +231,20 @@ export function useTradeChartData(trade: Trade): TradeChartData {
     } else if (!isIntraday) {
       loadPrice(trade.symbol);
     }
-  }, [isOption, isOpen, isIntraday, multiLeg, trade.symbol, loadOptionPrice, loadPrice]);
+  }, [brokerMarked, isOption, isOpen, isIntraday, multiLeg, trade.symbol, loadOptionPrice, loadPrice]);
 
   // Hand the chart the *full* daily history we have (2y). The visible
   // range gets focused to the trade window by the consumer — zoom-out
   // reveals the rest.
   const dailySeries = useMemo(() => {
-    if (isIntraday) return null;
+    if (brokerMarked || isIntraday) return null;
     if (closedOption) return null; // valued from fills, no price series
     if (!dailyPoints || dailyPoints.length === 0) return null;
     return dailyPoints;
-  }, [isIntraday, closedOption, dailyPoints]);
+  }, [brokerMarked, isIntraday, closedOption, dailyPoints]);
 
   const points = useMemo((): { time: Time; value: number }[] | null => {
+    if (brokerMarked) return null;
     if (isIntraday) {
       if (!intraEntry?.points) return null;
       return intraEntry.points.map((p) => ({
@@ -247,20 +254,26 @@ export function useTradeChartData(trade: Trade): TradeChartData {
     }
     if (!dailySeries) return null;
     return dailySeries.map((p) => ({ time: p.time as Time, value: p.value }));
-  }, [isIntraday, intraEntry, dailySeries]);
+  }, [brokerMarked, isIntraday, intraEntry, dailySeries]);
 
-  const loading = isIntraday
-    ? intraEntry?.status === "loading" || intraEntry == null
-    : dailyStatus === "loading" && !dailySeries;
+  const loading = brokerMarked
+    ? false
+    : isIntraday
+      ? intraEntry?.status === "loading" || intraEntry == null
+      : dailyStatus === "loading" && !dailySeries;
 
-  const error = isIntraday
-    ? intraEntry?.status === "error"
-    : dailyStatus === "error";
+  const error = brokerMarked
+    ? false
+    : isIntraday
+      ? intraEntry?.status === "error"
+      : dailyStatus === "error";
 
-  const noData = isIntraday
-    ? intraEntry?.status === "ready" &&
-      (intraEntry.points == null || intraEntry.points.length === 0)
-    : dailySeries != null && dailySeries.length === 0;
+  const noData = brokerMarked
+    ? true
+    : isIntraday
+      ? intraEntry?.status === "ready" &&
+        (intraEntry.points == null || intraEntry.points.length === 0)
+      : dailySeries != null && dailySeries.length === 0;
 
   return {
     isIntraday,
@@ -271,6 +284,7 @@ export function useTradeChartData(trade: Trade): TradeChartData {
     isOption,
     isOpen,
     closedOption,
+    brokerMarked,
     points,
     loading,
     error,

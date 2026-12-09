@@ -69,6 +69,7 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
     isOption,
     isOpen,
     closedOption,
+    brokerMarked,
     points,
     loading,
     error,
@@ -346,17 +347,20 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
   // modal (at which point the data is already cached so no Loading branch).
   // Option-specific states (no-token hint, fetch failure, closed-option note)
   // take priority over the generic equity messaging.
-  const optionNoToken = isOption && isOpen && optErrorKind === "no-token";
+  const optionNoToken = !brokerMarked && isOption && isOpen && optErrorKind === "no-token";
   const optionFetchFail =
-    isOption && isOpen && (optErrorKind === "not-found" || optErrorKind === "fetch");
+    !brokerMarked && isOption && isOpen && (optErrorKind === "not-found" || optErrorKind === "fetch");
 
-  const showLoadingOverlay = loading && !error && !noData && !closedOption;
+  const showLoadingOverlay = loading && !error && !noData && !closedOption && !brokerMarked;
 
   // Resolve the no-data overlay content once, by priority.
   let overlayLabel: string | null = null;
   let overlayBody: React.ReactNode = null;
   if (!showLoadingOverlay) {
-    if (optionNoToken) {
+    if (brokerMarked) {
+      overlayLabel = "No price chart";
+      overlayBody = "Futures and futures options are valued from your broker fills.";
+    } else if (optionNoToken) {
       overlayLabel = "Option pricing needs a token";
       overlayBody = (
         <>

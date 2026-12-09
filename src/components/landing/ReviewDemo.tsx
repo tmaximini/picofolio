@@ -46,7 +46,7 @@ const TRADES: DemoTrade[] = [
     note: "Held both legs into expiry hoping for a bounce. Cut at 50% debit next time.",
   },
   { symbol: "NVDA", side: "Long", closed: "16 Sep", pnl: 123640, r: 2.4, tags: ["g-setup", "g-disc"], note: "Waited for the retest, took half at 2R, trailed the rest." },
-  { symbol: "AMD", side: "Long", closed: "11 Sep", pnl: -28610, r: -0.6, tags: ["m-chase", "g-cut"], note: "Chased the gap — but got out the moment it lost VWAP." },
+  { symbol: "MES", badge: "FUT", side: "Long · 4 contracts ×5", closed: "11 Sep", pnl: 48250, r: 1.9, tags: ["g-setup", "g-disc"], note: "Reclaimed opening range low; scaled out into prior day high." },
 ];
 
 const MISTAKES = [

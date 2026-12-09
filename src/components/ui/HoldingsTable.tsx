@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Holding } from "@/lib/mock";
-import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
+import { contractMultiplier, formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import {
   useAccountBaseCurrency,
@@ -70,7 +70,10 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
         id: "weight",
         header: "Weight",
         accessorFn: (m) =>
-          m.valueCents != null && totalValueCents != null && totalValueCents > 0
+          m.holding.market !== "FUTURE" &&
+          m.valueCents != null &&
+          totalValueCents != null &&
+          totalValueCents > 0
             ? m.valueCents / totalValueCents
             : undefined,
         ...numMeta,
@@ -150,8 +153,14 @@ function HoldingRow({
   const { holding, priceCents, currency, baseCurrency, valueCents, dayPct, dayCents, unrealCents, unrealPct } =
     metrics;
 
+  // Futures carry notional exposure rather than funded equity, so dividing
+  // notional by account equity would show misleading >100% weights.
   const weight =
-    showWeight && valueCents != null && totalValueCents != null && totalValueCents > 0
+    showWeight &&
+    holding.market !== "FUTURE" &&
+    valueCents != null &&
+    totalValueCents != null &&
+    totalValueCents > 0
       ? valueCents / totalValueCents
       : null;
 
@@ -241,6 +250,37 @@ function HoldingSymbolCell({ holding, position }: { holding: Holding; position: 
           }}
         >
           {formatOptionLabel(opt, { includeType: false })}
+        </span>
+        <span className="holdings__position">{position}</span>
+      </div>
+    );
+  }
+  if (holding.market === "FUTURE" || holding.market === "OPTION") {
+    const mult = contractMultiplier(holding.symbol, holding.multiplier);
+    const badge = holding.market === "FUTURE" ? "FUT" : "OPT";
+    const sub =
+      holding.market === "FUTURE"
+        ? mult !== 1
+          ? `×${mult} · Notional`
+          : "Notional"
+        : mult !== 1
+          ? `×${mult}`
+          : holding.name;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
+          <span style={{ fontWeight: 500 }}>{holding.symbol}</span>
+          <span className="tradeTable__marketBadge">{badge}</span>
+        </span>
+        <span
+          style={{
+            color: "var(--text-tertiary)",
+            fontSize: "var(--text-xs)",
+            fontFamily: "var(--font-mono)",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {sub}
         </span>
         <span className="holdings__position">{position}</span>
       </div>

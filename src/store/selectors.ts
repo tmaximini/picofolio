@@ -103,7 +103,7 @@ export const useHoldingsMetrics = (accountId?: string): HoldingMetrics[] => {
       const nativeValue =
         priceCents == null
           ? null
-          : Math.round(h.qty * priceCents * contractMultiplier(h.symbol));
+          : Math.round(h.qty * priceCents * contractMultiplier(h.symbol, h.multiplier));
       const basis = holdingBasisCents(h);
       // Basis converts at the same spot rate, so unrealPct stays the pure
       // native price ratio — FX moves don't masquerade as position P&L here.
@@ -130,7 +130,10 @@ export const useHoldingsMetrics = (accountId?: string): HoldingMetrics[] => {
         // Position return, not price change: a short gains when price falls.
         if (prev !== 0) dayPct = (Math.sign(h.qty) * (last - prev)) / prev;
         if (rate != null) {
-          dayCents = convertCents(Math.round(h.qty * (last - prev) * contractMultiplier(h.symbol) * 100), rate);
+          dayCents = convertCents(
+            Math.round(h.qty * (last - prev) * contractMultiplier(h.symbol, h.multiplier) * 100),
+            rate,
+          );
         }
       }
       return {
@@ -243,16 +246,16 @@ function unitPriceCentsFor(
   return h.lastPriceCents ?? null;
 }
 
-/** Market value of a holding in cents: qty × price × contract multiplier
- *  (options settle ×100). null when the holding has no price yet. */
-function holdingValueCents(
+/** Market value (or notional exposure for futures) of a holding in cents:
+ *  qty × price × contract multiplier. null when the holding has no price yet. */
+export function holdingValueCents(
   h: Holding,
   prices: PriceMap,
   optionPrices?: PriceMap,
 ): number | null {
   const unit = unitPriceCentsFor(h, prices, optionPrices);
   if (unit == null) return null;
-  return Math.round(h.qty * unit * contractMultiplier(h.symbol));
+  return Math.round(h.qty * unit * contractMultiplier(h.symbol, h.multiplier));
 }
 
 /** Market value converted to `base` cents. null while the price or the
@@ -271,8 +274,8 @@ function holdingValueBaseCents(
 }
 
 /** Cost basis of a holding in cents: qty × avg cost × contract multiplier. */
-function holdingBasisCents(h: Holding): number {
-  return Math.round(h.qty * h.avgCostCents * contractMultiplier(h.symbol));
+export function holdingBasisCents(h: Holding): number {
+  return Math.round(h.qty * h.avgCostCents * contractMultiplier(h.symbol, h.multiplier));
 }
 
 /** Returns dollars (not cents) for math; convert at the render boundary. */
@@ -366,10 +369,14 @@ export const useUnrealizedBaseCents = (symbol: string): number | null =>
 
 // ---------- account aggregates ----------
 
-/** Cash + sum of holding values in the account's BASE currency, or null
- *  while any holding lacks a price or FX rate — we'd rather show "—" than
- *  a misleading partial total. Cash is already base (IBKR BASE_SUMMARY). */
-function accountValueCentsOf(
+/** Cash + sum of funded holding values in the account's BASE currency, or null
+ *  while any funded holding lacks a price or FX rate — we'd rather show "—"
+ *  than a misleading partial total. Cash is already base (IBKR BASE_SUMMARY).
+ *
+ *  Futures are excluded from the equity sum: they are margin / mark-to-market
+ *  contracts whose daily variation margin settles directly into cash, so their
+ *  notional value (qty × price × multiplier) is exposure, not funded equity. */
+export function accountValueCentsOf(
   account: Account,
   rows: Holding[],
   prices: PriceMap,
@@ -378,6 +385,7 @@ function accountValueCentsOf(
   const base = account.baseCurrency ?? "USD";
   let total = account.cashCents;
   for (const h of rows) {
+    if (h.market === "FUTURE") continue;
     const v = holdingValueBaseCents(h, base, prices, optionPrices);
     if (v == null) return null;
     total += v;
@@ -422,7 +430,7 @@ function holdingsDeltaCents(
         const ref = refPriceFor(pts, period);
         if (ref != null) {
           total += convertCents(
-            Math.round(h.qty * (last - ref) * contractMultiplier(h.symbol) * 100),
+            Math.round(h.qty * (last - ref) * contractMultiplier(h.symbol, h.multiplier) * 100),
             rate,
           );
         }
@@ -644,6 +652,8 @@ function buildValueSeries(
   // latest rate (no historical series to walk for a flat contribution).
   let flatCents = 0;
   for (const h of rows) {
+    // Futures are mark-to-market into cash; notional is not funded equity.
+    if (h.market === "FUTURE") continue;
     const pts = isBrokerMarkedOnly(h) ? undefined : prices[h.symbol]?.points;
     if (pts && pts.length > 0) {
       legs.push({
@@ -658,7 +668,7 @@ function buildValueSeries(
       const rate = latestFxRate(holdingCurrencyOf(h, prices), targetBase, prices);
       if (rate == null) return []; // FX still loading — wait for coverage
       flatCents += convertCents(
-        Math.round(h.qty * unit * contractMultiplier(h.symbol)),
+        Math.round(h.qty * unit * contractMultiplier(h.symbol, h.multiplier)),
         rate,
       );
     }
@@ -912,11 +922,12 @@ function buildIntradayValueSeries(
   const legs: { qty: number; times: number[]; values: number[]; rate: number }[] = [];
   let flatCents = 0;
   const addFlat = (h: Holding): boolean => {
+    if (h.market === "FUTURE") return true;
     const unit = unitPriceCentsFor(h, prices, optionPrices);
     const rate = rateFor(h);
     if (unit == null || rate == null) return false;
     flatCents += convertCents(
-      Math.round(h.qty * unit * contractMultiplier(h.symbol)),
+      Math.round(h.qty * unit * contractMultiplier(h.symbol, h.multiplier)),
       rate,
     );
     return true;

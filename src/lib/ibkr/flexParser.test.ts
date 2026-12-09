@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { deriveTotals } from "../tradeMath";
 import { parseFlexXml } from "./flexParser";
 
 /** Synthetic Flex statement: a GBP LSE round trip, a KRW KSE position, a
@@ -303,5 +304,52 @@ describe("parseFlexXml trade grouping", () => {
     // 1-to-1 transfer dedup: only ONE of the two $5,000 deposits is dropped
     expect(r.cashFlows).toHaveLength(2);
     expect(r.cashFlows.map((f) => f.kind).sort()).toEqual(["deposit", "transfer"]);
+  });
+
+  it("parses FUT and FOP trades/positions with contract multipliers and without exchange warnings", () => {
+    const xml = `<FlexQueryResponse><FlexStatements>
+      <FlexStatement accountId="U1">
+        <Trades>
+          <Trade tradeID="101" ibOrderID="o1" accountId="U1" symbol="ESZ6" assetCategory="FUT" currency="USD" listingExchange="CME"
+            buySell="BUY" quantity="2" tradePrice="5900" ibCommission="-2.25" dateTime="20260910;140000" openCloseIndicator="O" multiplier="50" />
+          <Trade tradeID="102" ibOrderID="o2" accountId="U1" symbol="ESZ6" assetCategory="FUT" currency="USD" listingExchange="CME"
+            buySell="SELL" quantity="-2" tradePrice="5910" ibCommission="-2.25" dateTime="20260910;153000" openCloseIndicator="C" multiplier="50" />
+          <Trade tradeID="201" ibOrderID="o3" accountId="U1" symbol="ES 260918C5900" assetCategory="FOP" currency="USD" listingExchange="CME"
+            buySell="BUY" quantity="1" tradePrice="20" ibCommission="-1.50" dateTime="20260911;140000" openCloseIndicator="O" multiplier="50" />
+          <Trade tradeID="202" ibOrderID="o4" accountId="U1" symbol="ES 260918C5900" assetCategory="FOP" currency="USD" listingExchange="CME"
+            buySell="SELL" quantity="-1" tradePrice="28" ibCommission="-1.50" dateTime="20260911;160000" openCloseIndicator="C" multiplier="50" />
+        </Trades>
+        <OpenPositions>
+          <OpenPosition accountId="U1" symbol="NQZ6" assetCategory="FUT" currency="USD" listingExchange="CME"
+            position="1" costBasisPrice="20500" markPrice="20600" multiplier="20" />
+        </OpenPositions>
+      </FlexStatement>
+    </FlexStatements></FlexQueryResponse>`;
+
+    const r = parseFlexXml(xml);
+    expect(r.warnings).toEqual([]);
+    expect(r.trades).toHaveLength(2);
+
+    const fut = r.trades.find((t) => t.symbol === "ESZ6")!;
+    expect(fut.market).toBe("FUTURE");
+    expect(fut.multiplier).toBe(50);
+    // +10 pts × 2 contracts × 50 − $4.50 fees = +$995.50
+    expect(deriveTotals(fut).returnCents).toBe(99550);
+
+    const fop = r.trades.find((t) => t.symbol === "ES 260918C5900")!;
+    expect(fop.market).toBe("OPTION");
+    expect(fop.multiplier).toBe(50);
+    // +8 pts × 1 contract × 50 − $3.00 fees = +$397.00
+    expect(deriveTotals(fop).returnCents).toBe(39700);
+
+    expect(r.positions).toHaveLength(1);
+    expect(r.positions[0]).toMatchObject({
+      symbol: "NQZ6",
+      market: "FUTURE",
+      qty: 1,
+      avgCostCents: 2050000,
+      markPriceCents: 2060000,
+      multiplier: 20,
+    });
   });
 });
