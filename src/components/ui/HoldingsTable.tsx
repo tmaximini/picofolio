@@ -11,6 +11,7 @@ import {
   useAccounts,
   useHoldingsMetrics,
   useMarketDataToken,
+  useOptionPricingError,
   type HoldingMetrics,
 } from "@/store/selectors";
 import { HoldingDetail } from "./HoldingDetail";
@@ -30,8 +31,15 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
   const baseCurrency = useAccountBaseCurrency(accountId);
   const marketDataToken = useMarketDataToken();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const needsOptionToken =
-    !marketDataToken && metrics.some((m) => parseOccSymbol(m.holding.symbol) != null);
+  const openOptionSymbols = useMemo(
+    () =>
+      metrics
+        .map((m) => m.holding.symbol)
+        .filter((s) => parseOccSymbol(s) != null),
+    [metrics],
+  );
+  const optionFetchError = useOptionPricingError(openOptionSymbols);
+  const needsOptionToken = !marketDataToken && openOptionSymbols.length > 0;
 
   const accountNameById = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.name])),
@@ -130,14 +138,15 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
           ) : null
         }
       />
-      {needsOptionToken && (
+      {(needsOptionToken || optionFetchError) && (
         <div className="holdings__notice">
           <span>
-            Open US equity options are using IBKR's last EOD mark. Live option marks and
-            charts require a MarketData.app API token (free tier or paid).
+            {needsOptionToken
+              ? "Open US equity options are using IBKR's last EOD mark. Live option marks and charts require a MarketData.app API token (free tier or paid)."
+              : `${optionFetchError} — open US equity options are falling back to IBKR's last EOD mark.`}
           </span>
           <Link to="/settings?focus=marketdata" className="holdings__noticeLink">
-            Add token &amp; setup guide →
+            {needsOptionToken ? "Add token & setup guide →" : "Check MarketData.app token →"}
           </Link>
         </div>
       )}

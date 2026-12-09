@@ -200,6 +200,24 @@ export const useOptionPricePoints = (symbol: string): PricePoint[] | null =>
 export const useOptionPriceError = (symbol: string) =>
   useStore((s) => s.optionPrices[symbol]?.errorKind ?? null);
 
+export const useOptionPriceErrorMessage = (symbol: string): string | null =>
+  useStore((s) => s.optionPrices[symbol]?.error ?? null);
+
+/** First MarketData.app fetch error message across a set of open option symbols
+ *  (e.g. rejected token or daily rate limit), or null when all are healthy. */
+export const useOptionPricingError = (symbols: string[]): string | null => {
+  const optionPrices = useStore((s) => s.optionPrices);
+  return useMemo(() => {
+    for (const sym of symbols) {
+      const entry = optionPrices[sym];
+      if (entry?.errorKind === "fetch") {
+        return entry.error ?? "MarketData.app request failed";
+      }
+    }
+    return null;
+  }, [optionPrices, symbols]);
+};
+
 export const useLoadOptionPrice = () => useStore((s) => s.loadOptionPrice);
 
 export const useMarketDataToken = (): string | null =>

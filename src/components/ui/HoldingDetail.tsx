@@ -17,6 +17,7 @@ import {
   useLoadOptionPrice,
   useLoadPrice,
   useOptionPriceError,
+  useOptionPriceErrorMessage,
   useOptionPricePoints,
   useOptionPriceStatus,
   usePricePoints,
@@ -91,6 +92,7 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
   const optStatus = useOptionPriceStatus(holding.symbol);
   const optPoints = useOptionPricePoints(holding.symbol);
   const optErrorKind = useOptionPriceError(holding.symbol);
+  const optErrorMsg = useOptionPriceErrorMessage(holding.symbol);
 
   const status = isOption ? optStatus : eqStatus;
   const points = isOption ? optPoints : eqPoints;
@@ -181,9 +183,10 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
           </ChartFallback>
         ) : isOption && optErrorKind === "no-token" ? (
           <OptionPricingHint />
+        ) : isOption && optErrorKind === "fetch" ? (
+          <OptionPricingHint message={optErrorMsg} />
         ) : isOption && optErrorKind != null ? (
-          // Missing/renamed contract (corporate action) or a transient fetch
-          // failure — calm, never a stack trace or broken chart.
+          // Missing/renamed contract (corporate action) — calm, never a stack trace.
           <ChartFallback>Couldn't fetch pricing for this contract</ChartFallback>
         ) : status === "error" ? (
           <ChartFallback>Couldn't load price data</ChartFallback>
@@ -314,17 +317,18 @@ function ChartLoading({ height }: { height: number }) {
 /** Calm, informational (not an error): one line, one action. Shown only for an
  *  open option position when no MarketData.app token is configured — the live
  *  mark + chart are gated, but the rest of the row still renders. */
-function OptionPricingHint() {
+function OptionPricingHint({ message }: { message?: string | null }) {
   return (
     <div className="priceChart priceChart--fallback">
       <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-sm)", textAlign: "center", maxWidth: "46ch", lineHeight: 1.5 }}>
-        Live option marks &amp; charts require your own MarketData.app API token (free
-        tier available, paid for higher limits).{" "}
+        {message
+          ? `${message}. `
+          : "Live option marks & charts require your own MarketData.app API token (free tier available, paid for higher limits). "}
         <Link
           to="/settings?focus=marketdata"
           style={{ color: "var(--accent)", fontWeight: 500 }}
         >
-          Add token &amp; setup steps →
+          {message ? "Check token in Settings →" : "Add token & setup steps →"}
         </Link>
       </span>
     </div>

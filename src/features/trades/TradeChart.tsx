@@ -28,6 +28,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Link } from "react-router-dom";
+import { useOptionPriceErrorMessage } from "@/store/selectors";
 import { coalesceExecutions, deriveTotals } from "@/lib/tradeMath";
 import type { Trade } from "@/lib/trades";
 import {
@@ -60,6 +61,7 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Area"> | ISeriesApi<"Baseline"> | null>(null);
 
+  const optErrorMsg = useOptionPriceErrorMessage(trade.symbol);
   const {
     isIntraday,
     intraStartKey,
@@ -373,8 +375,18 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
         </>
       );
     } else if (optionFetchFail) {
-      overlayLabel = "No chart data";
-      overlayBody = "Couldn't fetch pricing for this contract.";
+      overlayLabel = optErrorKind === "fetch" ? "Option data unavailable" : "No chart data";
+      overlayBody =
+        optErrorKind === "fetch" ? (
+          <>
+            {optErrorMsg ?? "MarketData.app request failed"}.{" "}
+            <Link to="/settings?focus=marketdata" style={{ color: "var(--accent)", fontWeight: 500 }}>
+              Check token in Settings →
+            </Link>
+          </>
+        ) : (
+          "Couldn't fetch pricing for this contract."
+        );
     } else if (closedOption) {
       overlayLabel = "No price chart";
       overlayBody = "Closed option trades are valued from your IBKR fills.";

@@ -55,7 +55,7 @@ export function MarketDataCard() {
     <section className="settingsCard" ref={cardRef}>
       <div className="settingsCard__head">
         <div>
-          <h2 className="settingsCard__title">Market data · Options &amp; Futures</h2>
+          <h2 className="settingsCard__title">Options pricing · MarketData.app</h2>
           <div className="settingsCard__sub">
             Live marks and charts for open US equity options require your own{" "}
             <a
