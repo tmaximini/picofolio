@@ -9,12 +9,21 @@ const label = (id: string) => DEFAULT_REVIEW_LABELS.find((l) => l.id === id)!;
 /** The chips shown on the demo card — a slice of the real default set. */
 const CHIPS = ["m-fomo", "m-no-exit", "m-stop", "m-chase", "g-setup", "g-disc", "g-cut"].map(label);
 
+type DemoTradeLeg = {
+  tag: string;
+  px: string;
+  pnl: number;
+};
+
 type DemoTrade = {
   symbol: string;
+  badge?: string;
   side: string;
   closed: string;
   pnl: number;
-  r: number;
+  r?: number;
+  pct?: string;
+  legs?: DemoTradeLeg[];
   /** Labels the autoplay ticks, in order. */
   tags: string[];
   note: string;
@@ -22,6 +31,20 @@ type DemoTrade = {
 
 const TRADES: DemoTrade[] = [
   { symbol: "TSLA", side: "Short", closed: "18 Sep", pnl: -41230, r: -1.3, tags: ["m-fomo", "m-no-exit"], note: "Shorted into strength before the break. No plan for the squeeze." },
+  {
+    symbol: "BABA",
+    badge: "SPREAD",
+    side: "Bull Call Spread · $110/$115C",
+    closed: "14 Sep",
+    pnl: -114560,
+    pct: "−100.5%",
+    legs: [
+      { tag: "+$110C", px: "$4.20 → $0.00", pnl: -168280 },
+      { tag: "−$115C", px: "$1.35 → $0.00", pnl: 53720 },
+    ],
+    tags: ["m-stop", "m-no-exit"],
+    note: "Held both legs into expiry hoping for a bounce. Cut at 50% debit next time.",
+  },
   { symbol: "NVDA", side: "Long", closed: "16 Sep", pnl: 123640, r: 2.4, tags: ["g-setup", "g-disc"], note: "Waited for the retest, took half at 2R, trailed the rest." },
   { symbol: "AMD", side: "Long", closed: "11 Sep", pnl: -28610, r: -0.6, tags: ["m-chase", "g-cut"], note: "Chased the gap — but got out the moment it lost VWAP." },
 ];
@@ -77,8 +100,9 @@ export function ReviewDemo() {
     <div className={inView ? "rdemo rdemo--on" : "rdemo"} ref={ref}>
       <div className="rdemo__card" key={i}>
         <div className="rdemo__head">
-          <div>
+          <div className="rdemo__title">
             <span className="rdemo__sym">{trade.symbol}</span>
+            {trade.badge && <span className="rdemo__badge">{trade.badge}</span>}
             <span className="rdemo__meta">
               {trade.side} · closed <span className="num">{trade.closed}</span>
             </span>
@@ -96,12 +120,35 @@ export function ReviewDemo() {
           </div>
         </div>
         <div className="rdemo__result">
-          <span className={`num ${trade.pnl >= 0 ? "tone-gain" : "tone-loss"}`}>{formatMoneyDelta(trade.pnl, "EUR")}</span>
-          <span className="num rdemo__r">
-            {trade.r > 0 ? "+" : ""}
-            {trade.r.toFixed(1)}R
+          <span className={`num ${trade.pnl >= 0 ? "tone-gain" : "tone-loss"}`}>
+            {formatMoneyDelta(trade.pnl, trade.legs ? "USD" : "EUR")}
           </span>
+          {trade.r != null && (
+            <span className="num rdemo__r">
+              {trade.r > 0 ? "+" : ""}
+              {trade.r.toFixed(1)}R
+            </span>
+          )}
+          {trade.pct && (
+            <span className={`num rdemo__r ${trade.pnl >= 0 ? "tone-gain" : "tone-loss"}`}>
+              {trade.pct}
+            </span>
+          )}
         </div>
+
+        {trade.legs && (
+          <div className="rdemo__legs num">
+            {trade.legs.map((l) => (
+              <div className="rdemo__leg" key={l.tag}>
+                <span className="rdemo__legTag">{l.tag}</span>
+                <span className="rdemo__legPx">{l.px}</span>
+                <span className={l.pnl >= 0 ? "tone-gain" : "tone-loss"}>
+                  {formatMoneyDelta(l.pnl, "USD")}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="rdemo__chips">
           {CHIPS.map((l, n) => {

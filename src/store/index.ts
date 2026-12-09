@@ -28,6 +28,7 @@ import { fetchFlexStatement, parseFlexXml } from "@/lib/ibkr";
 import type { ParsedCashFlow, ParsedNavPoint, ParsedPosition } from "@/lib/ibkr/flexParser";
 import { fxPairsNeeded, portfolioBaseOf } from "@/lib/fx";
 import { parseOccSymbol } from "@/lib/optionSymbol";
+import { groupOptionStrategies } from "@/lib/optionStrategy";
 import { closeExpiredOptions } from "@/lib/optionExpiry";
 import { optionsPriceProvider, OptionsNotFoundError } from "@/lib/options";
 
@@ -528,15 +529,35 @@ function executionsEqual(a: Trade["executions"], b: Trade["executions"]): boolea
   return true;
 }
 
+function legsEqual(a: Trade["legs"], b: Trade["legs"]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.symbol !== y.symbol ||
+      x.side !== y.side ||
+      !executionsEqual(x.executions, y.executions)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Merge a freshly parsed IBKR trade into its stored counterpart. Broker
- * facts (executions, side, market) follow the fresh parse — this is how an
- * open trade picks up its closing executions on a later sync. Journal fields
- * the user added locally (notes, tags, confidence, target/stop) are kept.
+ * facts (executions, legs, strategy, side, market) follow the fresh parse —
+ * this is how an open trade picks up its closing executions on a later sync.
+ * Journal fields the user added locally (notes, tags, confidence, target/stop)
+ * are kept.
  */
 function mergeIbkrTrade(stored: Trade, parsed: Trade): Trade {
   if (
     executionsEqual(stored.executions, parsed.executions) &&
+    legsEqual(stored.legs, parsed.legs) &&
+    stored.strategy === parsed.strategy &&
     stored.side === parsed.side &&
     stored.market === parsed.market &&
     stored.accountId === parsed.accountId &&
@@ -554,6 +575,8 @@ function mergeIbkrTrade(stored: Trade, parsed: Trade): Trade {
     currency: parsed.currency,
     side: parsed.side,
     market: parsed.market,
+    legs: parsed.legs,
+    strategy: parsed.strategy,
     executions: parsed.executions,
   };
 }
@@ -1914,7 +1937,7 @@ export const useStore = create<StoreState>()(
           error: null,
         })),
       }),
-      version: 8,
+      version: 9,
       // Belt-and-suspenders: scrub any transient status that an older build
       // already wrote to storage, so existing stuck "polling" rows recover.
       onRehydrateStorage: () => (state) => {
@@ -2094,6 +2117,39 @@ export const useStore = create<StoreState>()(
         // state with onboarded:false and see it once.)
         if (version < 8 && persistedState && typeof persistedState === "object") {
           (persistedState as Record<string, unknown>).onboarded = true;
+        }
+        // → v9: group previously-imported single-leg option trades that belong
+        // to the same multi-leg strategy (spreads, condors, straddles, etc.)
+        // and carry over any reviews attached to the split leg IDs.
+        if (version < 9 && persistedState && typeof persistedState === "object") {
+          const old = persistedState as Record<string, unknown>;
+          const storedTrades = old.trades as Trade[] | undefined;
+          if (Array.isArray(storedTrades) && storedTrades.length > 1) {
+            const { trades: grouped, mergedIds } = groupOptionStrategies(storedTrades);
+            if (mergedIds.size > 0) {
+              old.trades = grouped;
+              const storedReviews = old.reviews as Record<string, TradeReview> | undefined;
+              if (storedReviews && typeof storedReviews === "object") {
+                const nextReviews: Record<string, TradeReview> = { ...storedReviews };
+                for (const [oldId, comboId] of mergedIds) {
+                  const r = nextReviews[oldId];
+                  if (!r) continue;
+                  const existing = nextReviews[comboId];
+                  if (existing) {
+                    nextReviews[comboId] = {
+                      labelIds: [...new Set([...existing.labelIds, ...r.labelIds])],
+                      note: [existing.note, r.note].filter(Boolean).join("\n"),
+                      reviewedAt: existing.reviewedAt ?? r.reviewedAt,
+                    };
+                  } else {
+                    nextReviews[comboId] = r;
+                  }
+                  delete nextReviews[oldId];
+                }
+                old.reviews = nextReviews;
+              }
+            }
+          }
         }
         return persistedState as StoreState;
       },

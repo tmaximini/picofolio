@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { BrandMark } from "@/components/primitives";
 import { formatMoney, formatMoneyDelta, formatPct, toneOf } from "@/lib/money";
-import { prefersReducedMotion, useInView } from "@/lib/useInView";
+import { useInView } from "@/lib/useInView";
 import { EquityCurve } from "./EquityCurve";
 import { Odometer } from "./Odometer";
 import { PnlCalendar } from "./PnlCalendar";
@@ -46,64 +46,22 @@ const eur = (cents: number, currency: string) => Math.round(cents * (DEMO_FX_TO_
 /**
  * A working miniature of the app, built from the same visual grammar rather
  * than a screenshot. Click the sidebar to switch views, the account chip to
- * change scope, the range pills to re-slice the curve. Prices tick live.
- * It lies back in perspective and stands up as it scrolls into view.
+ * change scope, and the range pills to re-slice the curve.
  */
 export function ProductWindow() {
   const [viewRef, inView] = useInView<HTMLDivElement>({ threshold: 0.15, rootMargin: "0px" });
-  const tiltRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<View>("overview");
   const [account, setAccount] = useState<DemoAccountId>("all");
   const [acctOpen, setAcctOpen] = useState(false);
   const [range, setRange] = useState<RangeId>("All");
-  const [prices, setPrices] = useState(() => HOLDINGS.map((h) => h.price));
-  const [flash, setFlash] = useState<{ i: number; dir: "up" | "down"; n: number } | null>(null);
-
-  // Scroll-linked tilt: 18° back at the fold → flat once it's well in view.
-  useEffect(() => {
-    const el = tiltRef.current;
-    if (!el || prefersReducedMotion()) return;
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const r = el.getBoundingClientRect();
-      const vh = window.innerHeight;
-      const t = Math.min(1, Math.max(0, (vh - r.top) / (vh * 0.75)));
-      el.style.setProperty("--tilt", String(1 - t));
-    };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, []);
-
-  // Live ticks: one holding nudges every ~1.4s once the intro has played.
-  useEffect(() => {
-    if (!inView || prefersReducedMotion()) return;
-    let n = 0;
-    const id = window.setInterval(() => {
-      const i = Math.floor(Math.random() * HOLDINGS.length);
-      const move = (Math.random() - 0.45) * 0.004;
-      setPrices((p) => p.map((v, j) => (j === i ? Math.max(1, Math.round(v * (1 + move))) : v)));
-      setFlash({ i, dir: move >= 0 ? "up" : "down", n: ++n });
-    }, 1400);
-    return () => window.clearInterval(id);
-  }, [inView]);
 
   const rows = useMemo(
     () =>
-      HOLDINGS.map((h, i) => ({ ...h, i, price: prices[i]! }))
+      HOLDINGS.map((h, i) => ({ ...h, i }))
         .filter((h) => account === "all" || h.account === account)
         .map((h) => ({ ...h, valueEur: eur(h.qty * h.price, h.currency) }))
         .sort((a, b) => b.valueEur - a.valueEur),
-    [prices, account],
+    [account],
   );
   const cash = account === "all" ? DEMO_CASH.trading + DEMO_CASH.long : DEMO_CASH[account];
   const total = rows.reduce((a, r) => a + r.valueEur, 0) + cash;
@@ -120,35 +78,15 @@ export function ProductWindow() {
   const [whole, cents] = formatMoney(total, "EUR").split(".");
   const acct = DEMO_ACCOUNTS.find((a) => a.id === account)!;
 
-  const priceCell = (h: (typeof rows)[number]) => {
-    const f = flash?.i === h.i ? flash : null;
-    return (
-      <span
-        role="cell"
-        // Re-keyed per tick so the flash animation restarts.
-        key={f ? f.n : "p"}
-        className={f ? `num pw__px pw__px--${f.dir}` : "num pw__px"}
-      >
-        {formatMoney(h.price, h.currency)}
-      </span>
-    );
-  };
+  const priceCell = (h: (typeof rows)[number]) => (
+    <span role="cell" className="num pw__px">
+      {formatMoney(h.price, h.currency)}
+    </span>
+  );
 
   return (
-    <div className="pw" ref={tiltRef}>
+    <div className="pw">
       <div className={inView ? "pw__frame pw__frame--on" : "pw__frame"} ref={viewRef}>
-        <div className="pw__bar">
-          <span className="pw__lights" aria-hidden>
-            <i />
-            <i />
-            <i />
-          </span>
-          <span className="pw__url num">picofolio.app/{view}</span>
-          <span className="pw__sync num">
-            <i className="pw__syncDot" /> Synced 08:21
-          </span>
-        </div>
-
         <div className="pw__body">
           <aside className="pw__side">
             <div className="pw__brand" aria-hidden>
@@ -207,7 +145,7 @@ export function ProductWindow() {
                 </button>
               ))}
             </nav>
-            <p className="pw__hint">It's live — click around.</p>
+            <p className="pw__hint num">Interactive preview</p>
           </aside>
 
           <div className="pw__main">

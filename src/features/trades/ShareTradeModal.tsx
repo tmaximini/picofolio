@@ -11,7 +11,8 @@ import { Copy, Download, X } from "lucide-react";
 import { getFontEmbedCSS, toBlob } from "html-to-image";
 import { formatMoney, formatMoneyDelta, formatPct, toneOf } from "@/lib/money";
 import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
-import { deriveTotals, formatHold, tradeDateKey } from "@/lib/tradeMath";
+import { formatStrategySummary, isMultiLeg } from "@/lib/optionStrategy";
+import { deriveTotals, formatHold, tradeDateKey, tradeQty } from "@/lib/tradeMath";
 import type { Trade } from "@/lib/trades";
 import { BrandMark } from "@/components/primitives";
 import { usePushToast } from "@/store/selectors";
@@ -57,12 +58,10 @@ export function ShareTradeModal({ trade, onClose }: ShareTradeModalProps) {
 
   const tot = deriveTotals(trade);
   const tone = toneOf(tot.returnCents);
-  const opt = parseOccSymbol(trade.symbol);
-  const underlying = opt?.underlying ?? trade.symbol;
-  const openingAction = trade.side === "LONG" ? "BUY" : "SELL";
-  const qty = trade.executions
-    .filter((e) => e.action === openingAction)
-    .reduce((s, e) => s + e.qty, 0);
+  const multi = isMultiLeg(trade);
+  const opt = multi ? null : parseOccSymbol(trade.symbol);
+  const underlying = multi ? trade.symbol : opt?.underlying ?? trade.symbol;
+  const qty = tradeQty(trade);
 
   async function renderBlob(node: HTMLElement): Promise<Blob> {
     // Inline the Google Fonts woff2 so the PNG carries the real typefaces;
@@ -180,10 +179,19 @@ export function ShareTradeModal({ trade, onClose }: ShareTradeModalProps) {
                   <div className="shareCard__head">
                     <div className="shareCard__symGroup">
                       <span className="shareCard__sym">{underlying}</span>
-                      {opt && (
-                        <span className="shareCard__optLabel">{formatOptionLabel(opt)}</span>
+                      {multi ? (
+                        <span className="shareCard__optLabel">
+                          {trade.strategy ? `${trade.strategy} · ` : ""}
+                          {formatStrategySummary(trade.legs)}
+                        </span>
+                      ) : (
+                        opt && (
+                          <span className="shareCard__optLabel">{formatOptionLabel(opt)}</span>
+                        )
                       )}
-                      <span className={sidePillClass}>{trade.side}</span>
+                      <span className={sidePillClass}>
+                        {multi ? (trade.side === "LONG" ? "DEBIT" : "CREDIT") : trade.side}
+                      </span>
                       <span className="shareCard__pill">{trade.market}</span>
                     </div>
                     <span className="shareCard__date">{dateLabel(tradeDateKey(trade))}</span>

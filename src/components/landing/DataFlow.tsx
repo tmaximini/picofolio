@@ -2,9 +2,9 @@ import { HardDrive, Landmark, Waypoints } from "lucide-react";
 import { useInView } from "@/lib/useInView";
 
 const NODES = [
-  { icon: HardDrive, title: "Your browser", body: "Accounts, trades, tokens, snapshots — all in local storage." },
-  { icon: Waypoints, title: "Stateless relay", body: "Forwards the calls brokers refuse from a browser. No database, no accounts." },
-  { icon: Landmark, title: "Broker · prices", body: "IBKR Flex Query, public quotes, MarketData.app — with your own keys." },
+  { icon: HardDrive, title: "Your browser", body: "Accounts, trades, tokens, and snapshots stay in local storage." },
+  { icon: Waypoints, title: "Stateless relay", body: "Forwards broker requests that browsers block via CORS. No database, no accounts." },
+  { icon: Landmark, title: "Broker & quotes", body: "IBKR Flex Query, public equity quotes, and MarketData.app using your own keys." },
 ];
 
 /** Where your data goes: request packets out, data packets home, no database in between. */

@@ -27,6 +27,7 @@ import {
 import type { OptionPriceErrorKind } from "@/store";
 import { deriveTotals } from "@/lib/tradeMath";
 import { parseOccSymbol } from "@/lib/optionSymbol";
+import { isMultiLeg } from "@/lib/optionStrategy";
 import type { Trade } from "@/lib/trades";
 
 /** Cap so a multi-month hold doesn't render quarter-on-quarter context. */
@@ -101,6 +102,9 @@ export function compareTime(a: Time, b: Time): number {
 
 /** Whole-line tone for a closed trade: green if the round trip made money. */
 export function colorByOutcome(trade: Trade): "gain" | "loss" {
+  if (isMultiLeg(trade)) {
+    return deriveTotals(trade).returnCents >= 0 ? "gain" : "loss";
+  }
   let buyNotional = 0;
   let buyQty = 0;
   let sellNotional = 0;
@@ -128,7 +132,7 @@ export function useTradeChartData(trade: Trade): TradeChartData {
   // like meaningless straight lines. Open trades extend to "now".
   const { isIntraday, intraStartKey, intraEndKey, windowStart, windowEnd, isOption, isOpen } =
     useMemo(() => {
-      const isOption = parseOccSymbol(trade.symbol) != null;
+      const isOption = trade.market === "OPTION" || parseOccSymbol(trade.symbol) != null;
       const empty = {
         isIntraday: false,
         intraStartKey: "",
@@ -212,15 +216,16 @@ export function useTradeChartData(trade: Trade): TradeChartData {
   const dailyStatus = isOption ? optStatus : eqStatus;
   const dailyPoints = isOption ? optPoints : eqPoints;
 
+  const multiLeg = isMultiLeg(trade);
   useEffect(() => {
     if (isOption) {
-      // Only OPEN option positions are marked from MarketData. Closed option
-      // trades render from IBKR fills and make no external call.
-      if (isOpen) loadOptionPrice(trade.symbol);
+      // Only single-leg OPEN option positions are marked from MarketData.
+      // Closed options and multi-leg strategies render from IBKR fills.
+      if (isOpen && !multiLeg) loadOptionPrice(trade.symbol);
     } else if (!isIntraday) {
       loadPrice(trade.symbol);
     }
-  }, [isOption, isOpen, isIntraday, trade.symbol, loadOptionPrice, loadPrice]);
+  }, [isOption, isOpen, isIntraday, multiLeg, trade.symbol, loadOptionPrice, loadPrice]);
 
   // Hand the chart the *full* daily history we have (2y). The visible
   // range gets focused to the trade window by the consumer — zoom-out

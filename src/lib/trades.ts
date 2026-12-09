@@ -26,13 +26,29 @@ export type TradeExecution = {
   feeCents: number;
 };
 
+export type TradeLeg = {
+  /** Full OCC option symbol for this leg (e.g. "BABA  261127C00115000"). */
+  symbol: string;
+  side: Side;
+  executions: TradeExecution[];
+};
+
 export type Trade = {
   id: string;
   /** Stable Account.id this trade belongs to. */
   accountId: string;
+  /** For single-leg trades: ticker or OCC option symbol.
+   *  For multi-leg option strategies: the underlying ticker (e.g. "BABA"). */
   symbol: string;
   market: Market;
+  /** Single-leg direction, or for multi-leg strategies: LONG = net debit, SHORT = net credit. */
   side: Side;
+  /** Multi-leg option strategy legs (verticals, condors, straddles, etc.).
+   *  Absent on single-leg trades. When present, `executions` holds the
+   *  flattened executions across all legs for date/window helpers. */
+  legs?: TradeLeg[];
+  /** Human-readable strategy name for multi-leg trades (e.g. "Bull Call Spread"). */
+  strategy?: string;
   targetCents?: number;
   stopCents?: number;
   executions: TradeExecution[];

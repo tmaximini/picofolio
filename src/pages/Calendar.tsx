@@ -6,6 +6,11 @@ import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import type { Note } from "@/lib/notes";
 import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
 import {
+  formatStrategyBadge,
+  formatStrategySummary,
+  isMultiLeg,
+} from "@/lib/optionStrategy";
+import {
   useAccountBaseCurrency,
   useCalendarMonth,
   useDayTrades,
@@ -593,7 +598,8 @@ function DayPanel({ dateKey, onClose }: { dateKey: string; onClose: () => void }
 function DayTradeCard({ trade, onClick }: { trade: Trade; onClick: () => void }) {
   const tot = deriveTotals(trade);
   const tone = tot.returnCents > 0 ? "gain" : tot.returnCents < 0 ? "loss" : null;
-  const opt = parseOccSymbol(trade.symbol);
+  const multi = isMultiLeg(trade);
+  const opt = multi ? null : parseOccSymbol(trade.symbol);
   return (
     <button
       type="button"
@@ -603,21 +609,28 @@ function DayTradeCard({ trade, onClick }: { trade: Trade; onClick: () => void })
       <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
         {/* Neutral: red is reserved for losses (and the brand accent). */}
         <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>
-          {opt ? opt.underlying : trade.symbol}
+          {multi ? trade.symbol : opt ? opt.underlying : trade.symbol}
         </span>
-        {opt && (
-          <span
-            className={`tradeTable__marketBadge tradeTable__marketBadge--${
-              opt.type === "CALL" ? "call" : "put"
-            }`}
-          >
-            {opt.type}
+        {multi ? (
+          <span className="tradeTable__marketBadge tradeTable__marketBadge--combo">
+            {formatStrategyBadge(trade.strategy)}
           </span>
+        ) : (
+          opt && (
+            <span
+              className={`tradeTable__marketBadge tradeTable__marketBadge--${
+                opt.type === "CALL" ? "call" : "put"
+              }`}
+            >
+              {opt.type}
+            </span>
+          )
         )}
       </span>
       <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-        {opt ? `${formatOptionLabel(opt, { includeType: false })} · ` : ""}
-        {trade.side}
+        {multi
+          ? `${formatStrategySummary(trade.legs)}${trade.strategy ? ` · ${trade.strategy}` : ""}`
+          : `${opt ? `${formatOptionLabel(opt, { includeType: false })} · ` : ""}${trade.side}`}
       </span>
       <span
         className="num"
