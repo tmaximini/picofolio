@@ -312,10 +312,10 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
         </div>
         <div className="accountForm__hint">
           {trackFrom
-            ? "Performance chart and returns start on this date. Underlying history and trades stay intact."
+            ? "Performance, returns, and Trade Review start on this date. Underlying history stays intact."
             : detectedReset
               ? `Auto-detected paper reset on ${formatSpan({ fromKey: detectedReset, toKey: detectedReset })} — pick a date above to override.`
-              : "Optional — start performance and returns from this date without deleting history (useful after an account reset)."}
+              : "Optional — start performance, returns, and Trade Review from this date without deleting history (useful after an account reset)."}
         </div>
       </div>
     </Modal>

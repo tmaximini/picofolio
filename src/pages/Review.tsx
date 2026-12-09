@@ -4,6 +4,7 @@ import { Topbar } from "@/components/layout";
 import { Card } from "@/components/primitives";
 import { ReviewPanel, orderedLabels } from "@/features/review";
 import { TradeViewModal } from "@/features/trades/TradeViewModal";
+import { formatSpan } from "@/lib/dateRange";
 import { useHotkeys } from "@/lib/hotkeys";
 import { formatMoney, toneOf } from "@/lib/money";
 import { parseOccSymbol } from "@/lib/optionSymbol";
@@ -11,6 +12,9 @@ import { formatStrategyBadge, isMultiLeg } from "@/lib/optionStrategy";
 import { isReviewed } from "@/lib/review";
 import { deriveTotals, tradeDateKey } from "@/lib/tradeMath";
 import {
+  filterTradesSinceTrackFrom,
+  useAccountTrackFrom,
+  useAccountTrackFromMap,
   useDeleteTrade,
   usePushToast,
   useReviewLabels,
@@ -39,6 +43,8 @@ const dayFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short"
 export function Review() {
   const scope = useSelectedAccountId();
   const trades = useTrades();
+  const trackFromByAccount = useAccountTrackFromMap();
+  const activeTrackFrom = useAccountTrackFrom(scope === ALL_ACCOUNTS ? undefined : scope);
   const reviews = useReviews();
   const labels = useReviewLabels();
   const setReview = useSetTradeReview();
@@ -51,15 +57,18 @@ export function Review() {
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
 
-  // Closed trades in scope, newest close first.
+  // Closed trades in scope (on or after each account's effective start date),
+  // newest close first.
   const closed = useMemo(
     () =>
-      trades
-        .filter((t) => scope === ALL_ACCOUNTS || t.accountId === scope)
+      filterTradesSinceTrackFrom(
+        trades.filter((t) => scope === ALL_ACCOUNTS || t.accountId === scope),
+        trackFromByAccount,
+      )
         .map((t) => ({ t, tot: deriveTotals(t), closedOn: tradeDateKey(t) }))
         .filter((x) => x.tot.status !== "OPEN")
         .sort((a, b) => b.closedOn.localeCompare(a.closedOn)),
-    [trades, scope],
+    [trades, scope, trackFromByAccount],
   );
   const unreviewedTotal = closed.filter((x) => !isReviewed(reviews[x.t.id])).length;
 
@@ -130,11 +139,14 @@ export function Review() {
     <>
       <Topbar
         title="Trade review"
-        subtitle={
+        subtitle={[
           unreviewedTotal > 0
             ? `${unreviewedTotal} closed trade${unreviewedTotal === 1 ? "" : "s"} not reviewed yet`
-            : "Every closed trade is reviewed"
-        }
+            : "Every closed trade is reviewed",
+          ...(activeTrackFrom
+            ? [`since ${formatSpan({ fromKey: activeTrackFrom.date, toKey: activeTrackFrom.date })}`]
+            : []),
+        ].join(" · ")}
       />
 
       <div className="reviewBar">

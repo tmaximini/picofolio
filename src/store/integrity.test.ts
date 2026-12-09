@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useStore } from "./index";
 import {
   accountValueCentsOf,
+  filterTradesSinceTrackFrom,
   holdingBasisCents,
   holdingValueCents,
   resolveEffectiveTrackFrom,
+  resolveTrackFromMap,
 } from "./selectors";
 import { deriveTotals } from "@/lib/tradeMath";
 import { computePctSeries } from "@/lib/perf";
@@ -271,5 +273,38 @@ describe("store & financial integrity", () => {
         cleared.ibkrConnections,
       ),
     ).toEqual({ date: "2026-10-27", source: "auto-reset" });
+
+    // Trade Review filtering: ignores trades closed before each account's effective start date,
+    // while preserving trades from other accounts that have no start date.
+    const map = resolveTrackFromMap(
+      cleared.accounts,
+      { [paperId]: nav, [liveId]: nav },
+      {},
+      cleared.ibkrConnections,
+    );
+    const makeClosed = (id: string, accountId: string, closedAt: string): Trade => ({
+      id,
+      accountId,
+      symbol: "INTC",
+      market: "STOCK",
+      side: "LONG",
+      tags: [],
+      executions: [
+        { id: `${id}-o`, action: "BUY", at: "2026-06-01T14:00:00Z", qty: 10, priceCents: 2000, feeCents: 0 },
+        { id: `${id}-c`, action: "SELL", at: closedAt, qty: 10, priceCents: 2200, feeCents: 0 },
+      ],
+    });
+    const allTrades = [
+      makeClosed("pre-reset-paper", paperId, "2026-10-26T15:00:00Z"),
+      makeClosed("on-reset-paper", paperId, "2026-10-27T15:00:00Z"),
+      makeClosed("post-reset-paper", paperId, "2026-12-08T15:00:00Z"),
+      makeClosed("pre-manual-live", liveId, "2026-10-31T15:00:00Z"),
+      makeClosed("post-manual-live", liveId, "2026-11-01T15:00:00Z"),
+    ];
+    expect(filterTradesSinceTrackFrom(allTrades, map).map((t) => t.id)).toEqual([
+      "on-reset-paper",
+      "post-reset-paper",
+      "post-manual-live",
+    ]);
   });
 });
