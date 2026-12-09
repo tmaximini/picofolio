@@ -853,6 +853,50 @@ export function resolveEffectiveTrackFrom(
   return null;
 }
 
+/** Map of accountId → effective `YYYY-MM-DD` start date (manual `trackFrom`
+ *  or auto-detected IBKR paper reset) for every account that has one. */
+export function resolveTrackFromMap(
+  accounts: Account[],
+  navHistory: Record<string, ValuePoint[]>,
+  cashFlows: Record<string, CashFlowRecord[]>,
+  connections: IbkrConnection[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const a of accounts) {
+    const eff = resolveEffectiveTrackFrom(a, navHistory[a.id], cashFlows[a.id], connections);
+    if (eff) out.set(a.id, eff.date);
+  }
+  return out;
+}
+
+/** Drop trades closed strictly before their account's effective start date.
+ *  Trades with no close date (e.g. empty executions) or belonging to an
+ *  account without a start date pass through untouched. */
+export function filterTradesSinceTrackFrom(
+  trades: Trade[],
+  trackFromByAccount: Map<string, string>,
+): Trade[] {
+  if (trackFromByAccount.size === 0) return trades;
+  return trades.filter((t) => {
+    const start = trackFromByAccount.get(t.accountId);
+    if (!start) return true;
+    const closedOn = tradeDateKey(t);
+    return closedOn === "" || closedOn >= start;
+  });
+}
+
+/** Effective start date per account (manual `trackFrom` or auto-detected paper reset). */
+export const useAccountTrackFromMap = (): Map<string, string> => {
+  const accounts = useStore((s) => s.accounts);
+  const navHistory = useStore((s) => s.navHistory);
+  const cashFlows = useStore((s) => s.cashFlows);
+  const connections = useStore((s) => s.ibkrConnections);
+  return useMemo(
+    () => resolveTrackFromMap(accounts, navHistory, cashFlows, connections),
+    [accounts, navHistory, cashFlows, connections],
+  );
+};
+
 /** Active performance start date (manual or auto-detected paper reset) for an account. */
 export const useAccountTrackFrom = (accountId: string | undefined): EffectiveTrackFrom | null => {
   const account = useAccountById(accountId);
@@ -1329,29 +1373,39 @@ export const useRemoveReviewLabel = () => useStore((s) => s.removeReviewLabel);
  *  reviewable without turning the badge into a 200-item backlog. */
 const REVIEW_BADGE_DAYS = 30;
 
-/** Closed trades in scope, closed in the last 30 days, not yet reviewed. */
+/** Closed trades in scope, closed in the last 30 days (and on/after the
+ *  account's effective start date), not yet reviewed. */
 export const useUnreviewedCount = (scope: string = ALL_ACCOUNTS): number => {
   const trades = useStore((s) => s.trades);
   const reviews = useStore((s) => s.reviews);
+  const trackFromByAccount = useAccountTrackFromMap();
   return useMemo(() => {
     const cutoff = new Date(Date.now() - REVIEW_BADGE_DAYS * 86_400_000).toISOString().slice(0, 10);
-    return scopeTrades(trades, scope).filter((t) => {
+    return filterTradesSinceTrackFrom(scopeTrades(trades, scope), trackFromByAccount).filter((t) => {
       if (deriveTotals(t).status === "OPEN") return false;
       if (tradeDateKey(t) < cutoff) return false;
       return !isReviewed(reviews[t.id]);
     }).length;
-  }, [trades, reviews, scope]);
+  }, [trades, reviews, scope, trackFromByAccount]);
 };
 
-/** Review insights over the scope's closed trades (P&L in the scope base). */
+/** Review insights over the scope's closed trades (P&L in the scope base),
+ *  excluding trades closed before their account's effective start date. */
 export const useReviewInsights = (scope: string = ALL_ACCOUNTS): ReviewInsights => {
   const perf = usePerformanceStats(scope);
+  const trades = useStore((s) => s.trades);
   const reviews = useStore((s) => s.reviews);
   const labels = useStore((s) => s.reviewLabels);
-  return useMemo(
-    () => computeReviewInsights(perf.rows.map((r) => ({ id: r.id, returnCents: r.returnCents })), reviews, labels),
-    [perf.rows, reviews, labels],
-  );
+  const trackFromByAccount = useAccountTrackFromMap();
+  return useMemo(() => {
+    const allowed = new Set(
+      filterTradesSinceTrackFrom(scopeTrades(trades, scope), trackFromByAccount).map((t) => t.id),
+    );
+    const rows = perf.rows
+      .filter((r) => allowed.has(r.id))
+      .map((r) => ({ id: r.id, returnCents: r.returnCents }));
+    return computeReviewInsights(rows, reviews, labels);
+  }, [perf.rows, trades, scope, trackFromByAccount, reviews, labels]);
 };
 
 // ---------- watchlist ----------
