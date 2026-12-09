@@ -14,12 +14,14 @@ import { TradeViewModal } from "@/features/trades/TradeViewModal";
 import { rangeToParam } from "@/lib/dateRange";
 import type { AccountUse } from "@/lib/mock";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
+import { formatSpan } from "@/lib/dateRange";
 import { ALL_ACCOUNTS } from "@/store";
 import {
   useAccountBaseCurrency,
   useAccountById,
   useAccountDeltaCents,
   useAccountReturn,
+  useAccountTrackFrom,
   useAccountValueCents,
   useAccountValueSeries,
   useAccounts,
@@ -113,6 +115,7 @@ function AccountOverview({ accountId }: { accountId: string }) {
   const trades = useTrades();
   const value = useAccountValueCents(accountId);
   const baseCurrency = useAccountBaseCurrency(accountId);
+  const trackFrom = useAccountTrackFrom(accountId);
   const valueSeries = useAccountValueSeries(accountId);
   const ret = useAccountReturn(accountId);
   const dayDelta = useAccountDeltaCents(accountId, "1D");
@@ -131,7 +134,17 @@ function AccountOverview({ accountId }: { accountId: string }) {
     <>
       <Topbar
         title={account.name}
-        subtitle={`${formatMoney(account.cashCents, baseCurrency)} cash · ${positions} ${positions === 1 ? "position" : "positions"}`}
+        subtitle={[
+          `${formatMoney(account.cashCents, baseCurrency)} cash`,
+          `${positions} ${positions === 1 ? "position" : "positions"}`,
+          ...(trackFrom
+            ? [
+                trackFrom.source === "auto-reset"
+                  ? `reset detected ${formatSpan({ fromKey: trackFrom.date, toKey: trackFrom.date })}`
+                  : `tracked from ${formatSpan({ fromKey: trackFrom.date, toKey: trackFrom.date })}`,
+              ]
+            : []),
+        ].join(" · ")}
       />
 
       {isEmpty ? (
