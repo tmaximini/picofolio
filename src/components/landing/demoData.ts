@@ -113,7 +113,7 @@ export const HOLDINGS: DemoHolding[] = [
 export type DemoTrade = {
   date: string;
   symbol: string;
-  side: "Long" | "Short";
+  side: string;
   setup: string;
   r: number;
   /** Realized, EUR cents. */
@@ -123,8 +123,8 @@ export type DemoTrade = {
 export const RECENT_TRADES: DemoTrade[] = [
   { date: "Sep 25", symbol: "PLTR", side: "Long", setup: "breakout", r: 2.4, pnl: 81240 },
   { date: "Sep 24", symbol: "TSLA", side: "Short", setup: "failed-bounce", r: -1.0, pnl: -32110 },
-  { date: "Sep 22", symbol: "AMD", side: "Long", setup: "pullback", r: 1.3, pnl: 44780 },
-  { date: "Sep 18", symbol: "META", side: "Long", setup: "earnings-gap", r: 3.1, pnl: 126300 },
+  { date: "Sep 22", symbol: "AMD", side: "Bull Call Spread", setup: "pullback", r: 1.3, pnl: 44780 },
+  { date: "Sep 18", symbol: "META", side: "Bull Put Spread", setup: "earnings-gap", r: 3.1, pnl: 126300 },
   { date: "Sep 16", symbol: "COIN", side: "Long", setup: "breakout", r: -0.6, pnl: -18950 },
 ];
 

@@ -64,8 +64,8 @@ const FAQ: { q: string; a: string }[] = [
     a: "Create a Flex Query and a Flex Web Service token in IBKR Client Portal, then paste both into Picofolio's Settings. Picofolio pulls the statement when you sync. Access is read-only: it can't place orders or move money.",
   },
   {
-    q: "Does it handle options and non-US stocks?",
-    a: "Yes. Stocks and ETFs on major exchanges show in their native currency and convert into your base currency at daily FX rates. Open options can be marked live with your own MarketData.app key.",
+    q: "Does it handle options, multi-leg spreads and non-US stocks?",
+    a: "Yes. Stocks and ETFs on major exchanges show in their native currency and convert into your base currency at daily FX rates. Multi-leg option strategies from IBKR (vertical spreads, iron condors, straddles, butterflies, calendars) group automatically into one trade with net P&L and defined-risk return %. Open options can be marked live with your own MarketData.app key.",
   },
   {
     q: "Is there a desktop app?",
@@ -88,6 +88,7 @@ const SPECS: { k: string; v: string }[] = [
   { k: "Manual entry", v: "Any stock, ETF or option, any broker" },
   { k: "Accounts", v: "1 trading + N long-term, one switcher" },
   { k: "Positions", v: "Stocks, ETFs and options, multi-exchange" },
+  { k: "Option spreads", v: "Verticals, iron condors, straddles, calendars — grouped as one trade" },
   { k: "Currencies", v: "Native prices, daily FX into your base" },
   { k: "Option marks", v: "MarketData.app, bring your own key" },
   { k: "Journal", v: "Setups, tags and notes per trade or day" },
