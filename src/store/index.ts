@@ -117,6 +117,7 @@ export type NewAccountInput = {
   primaryUse?: Account["primaryUse"];
   source?: "demo" | "manual" | "ibkr";
   baseCurrency?: string;
+  trackFrom?: string;
 };
 
 export type ToastKind = "success" | "error" | "info" | "warning";
@@ -251,6 +252,7 @@ type StoreState = {
         | "flexConnectionId"
         | "primaryUse"
         | "baseCurrency"
+        | "trackFrom"
       >
     >,
   ) => void;
@@ -992,6 +994,7 @@ export const useStore = create<StoreState>()(
               flexConnectionId: input.flexConnectionId,
               primaryUse: input.primaryUse,
               ...(input.baseCurrency ? { baseCurrency: input.baseCurrency } : {}),
+              ...(input.trackFrom ? { trackFrom: input.trackFrom } : {}),
               createdAt: now,
               updatedAt: now,
               source: input.source ?? "manual",
@@ -1022,6 +1025,9 @@ export const useStore = create<StoreState>()(
                   ...("primaryUse" in patch ? { primaryUse: patch.primaryUse } : {}),
                   ...(patch.baseCurrency != null
                     ? { baseCurrency: patch.baseCurrency }
+                    : {}),
+                  ...("trackFrom" in patch
+                    ? { trackFrom: patch.trackFrom || undefined }
                     : {}),
                   updatedAt: new Date().toISOString(),
                 }

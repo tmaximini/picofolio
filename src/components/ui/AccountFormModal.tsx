@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button, ConfirmButton, Modal } from "@/components/primitives";
+import { formatSpan, todayKey } from "@/lib/dateRange";
 import { ACCOUNT_COLORS, defaultColorForUse, type AccountUse } from "@/lib/mock";
 import {
   useAccountById,
   useAccounts,
   useAddAccount,
+  useDetectedPaperResetDate,
   useIbkrConnections,
   usePushToast,
   useRemoveAccount,
@@ -77,6 +79,8 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
   const [primaryUse, setPrimaryUse] = useState<AccountUse>(
     editing?.primaryUse ?? "mixed",
   );
+  const [trackFrom, setTrackFrom] = useState(editing?.trackFrom ?? "");
+  const detectedReset = useDetectedPaperResetDate(accountId);
   // An existing account already has a deliberate color; a fresh one doesn't.
   // While untouched, picking a primary use seeds the matching identity color.
   const [colorTouched, setColorTouched] = useState(isEdit);
@@ -101,6 +105,9 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
     const cashCents = dollarsToCents(cashStr);
     const netContributionsCents = dollarsToCents(contribStr);
     const flexConnectionId = connId || undefined;
+    const normalizedTrackFrom = /^\d{4}-\d{2}-\d{2}$/.test(trackFrom)
+      ? trackFrom
+      : undefined;
 
     if (isEdit && accountId) {
       updateAccount(accountId, {
@@ -111,6 +118,7 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
         flexConnectionId,
         primaryUse,
         baseCurrency,
+        trackFrom: normalizedTrackFrom,
       });
       pushToast({ kind: "success", title: `${name.trim()} updated`, duration: 2500 });
     } else {
@@ -122,6 +130,7 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
         flexConnectionId,
         primaryUse,
         ...(baseTouched ? { baseCurrency } : {}),
+        ...(normalizedTrackFrom ? { trackFrom: normalizedTrackFrom } : {}),
       });
       setSelected(id);
       pushToast({ kind: "success", title: `${name.trim()} created`, duration: 2500 });
@@ -281,6 +290,32 @@ export function AccountFormModal({ accountId, onClose }: AccountFormModalProps) 
         </select>
         <div className="accountForm__hint">
           Link a connection from Settings to auto-import this account's trades.
+        </div>
+      </div>
+
+      <div className="tradeForm__field">
+        <label className="tradeForm__label" htmlFor="acct-form-track-from">
+          Track performance from
+        </label>
+        <div className="accountForm__dateRow">
+          <input
+            id="acct-form-track-from"
+            type="date"
+            className="tradeForm__input num"
+            value={trackFrom}
+            max={todayKey()}
+            onChange={(e) => setTrackFrom(e.target.value)}
+          />
+          {trackFrom && (
+            <Button onClick={() => setTrackFrom("")}>Clear</Button>
+          )}
+        </div>
+        <div className="accountForm__hint">
+          {trackFrom
+            ? "Performance chart and returns start on this date. Underlying history and trades stay intact."
+            : detectedReset
+              ? `Auto-detected paper reset on ${formatSpan({ fromKey: detectedReset, toKey: detectedReset })} — pick a date above to override.`
+              : "Optional — start performance and returns from this date without deleting history (useful after an account reset)."}
         </div>
       </div>
     </Modal>
