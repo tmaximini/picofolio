@@ -65,7 +65,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Does it handle options, futures, multi-leg spreads and non-US stocks?",
-    a: "Yes. Stocks and ETFs on major exchanges show in their native currency and convert into your base currency at daily FX rates. Futures and futures options from IBKR preserve their contract multipliers (ES ×50, NQ ×20, MES ×5) while keeping notional exposure separate from cash equity. Multi-leg option strategies (vertical spreads, iron condors, straddles, butterflies, calendars) group automatically into one trade with net P&L and defined-risk return %. Open equity options can be marked live with your own MarketData.app key.",
+    a: "Yes. Stocks and ETFs on major exchanges use a built-in public feed in their native currency and convert into your base at daily FX rates. Multi-leg option strategies from IBKR (vertical spreads, iron condors, straddles, butterflies, calendars) group automatically into one trade with net P&L and defined-risk return %. Live marks and charts for open US equity options require your own MarketData.app API token (free 100 req/day tier, or a paid MarketData.app subscription for larger books — setup takes two minutes in Settings). Futures and futures options preserve IBKR contract multipliers (ES ×50, NQ ×20, MES ×5) and value from IBKR Flex marks and fills (no live futures feed yet).",
   },
   {
     q: "Is there a desktop app?",
@@ -89,9 +89,9 @@ const SPECS: { k: string; v: string }[] = [
   { k: "Accounts", v: "One trading book plus N long-term accounts, one switcher" },
   { k: "Positions", v: "Stocks, ETFs, options, and futures across major exchanges" },
   { k: "Option spreads", v: "Verticals, iron condors, straddles, and calendars grouped as one trade" },
-  { k: "Futures", v: "IBKR contract multipliers (ES, NQ, MES, GC, FOPs) with notional kept out of cash equity" },
+  { k: "Futures", v: "IBKR contract multipliers (ES, NQ, MES, GC, FOPs) valued from Flex marks & fills (no live futures feed yet)" },
   { k: "Currencies", v: "Native listing prices converted at daily FX into your base" },
-  { k: "Option marks", v: "Live option quotes via MarketData.app (bring your own key)" },
+  { k: "Option marks", v: "Live US equity option marks & charts via MarketData.app (BYOK — free 100 req/day tier or paid)" },
   { k: "Journal", v: "Setups, tags, and notes per trade or session" },
   { k: "Review", v: "Tag mistakes and habits to see what each one costs" },
   { k: "Storage", v: "Browser local storage with snapshots on each sync" },

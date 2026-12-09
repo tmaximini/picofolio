@@ -1,13 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Eye, EyeOff } from "lucide-react";
+import { ExternalLink, Eye, EyeOff } from "lucide-react";
 import { Button, ConfirmButton } from "@/components/primitives";
-import { useMarketDataToken, usePushToast, useSetMarketDataToken } from "@/store/selectors";
+import {
+  useMarketDataToken,
+  usePushToast,
+  useRefreshAll,
+  useSetMarketDataToken,
+} from "@/store/selectors";
 
-/** App-level BYOK token for live option marks (MarketData.app). */
+/** App-level BYOK token for live US equity option marks (MarketData.app),
+ *  with clear feed coverage notes and step-by-step setup instructions. */
 export function MarketDataCard() {
   const token = useMarketDataToken();
   const setToken = useSetMarketDataToken();
+  const refreshAll = useRefreshAll();
   const pushToast = usePushToast();
   const [searchParams] = useSearchParams();
 
@@ -26,7 +33,7 @@ export function MarketDataCard() {
     setDraft(token ?? "");
   }, [token]);
 
-  // Deep-link target from the "Add token →" hint on an option chart.
+  // Deep-link target from the "Add token →" hint on an option chart/table.
   useEffect(() => {
     if (searchParams.get("focus") !== "marketdata") return;
     cardRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -34,10 +41,12 @@ export function MarketDataCard() {
   }, [searchParams]);
 
   const onSave = () => {
-    setToken(trimmed || null);
+    const next = trimmed || null;
+    setToken(next);
+    if (next) void refreshAll({ force: true });
     pushToast({
-      kind: trimmed ? "success" : "info",
-      title: trimmed ? "MarketData.app token saved" : "Token cleared",
+      kind: next ? "success" : "info",
+      title: next ? "MarketData.app token saved — refreshing options" : "Token cleared",
       duration: 3000,
     });
   };
@@ -46,9 +55,9 @@ export function MarketDataCard() {
     <section className="settingsCard" ref={cardRef}>
       <div className="settingsCard__head">
         <div>
-          <h2 className="settingsCard__title">Options pricing · MarketData.app</h2>
+          <h2 className="settingsCard__title">Market data · Options &amp; Futures</h2>
           <div className="settingsCard__sub">
-            Optional. A free{" "}
+            Live marks and charts for open US equity options require your own{" "}
             <a
               href="https://www.marketdata.app/"
               target="_blank"
@@ -57,16 +66,38 @@ export function MarketDataCard() {
             >
               MarketData.app
             </a>{" "}
-            token marks your open option positions to market — live mark and a
-            price-history chart. Equities, closed option trades, and everything
-            else work without it. Stored locally in your browser and sent only
-            through Picofolio's stateless relay to fetch quotes.
+            API token (free tier: 100 requests/day; paid plans for larger option
+            books). Stored locally in your browser and forwarded only through
+            Picofolio's stateless relay.
           </div>
         </div>
       </div>
 
+      <dl className="feedCoverage" aria-label="Market data coverage">
+        <div className="feedCoverage__row">
+          <dt>Stocks &amp; ETFs</dt>
+          <dd>Built-in public quote feed — no token needed.</dd>
+        </div>
+        <div className="feedCoverage__row">
+          <dt>Open US equity options</dt>
+          <dd>
+            Requires a <strong>MarketData.app</strong> token for live marks &amp;
+            charts (falls back to IBKR's last EOD mark without one).
+          </dd>
+        </div>
+        <div className="feedCoverage__row">
+          <dt>Futures &amp; futures options</dt>
+          <dd>
+            Valued from IBKR Flex marks, fills &amp; daily NAV (MarketData.app does
+            not carry futures; no live futures feed yet).
+          </dd>
+        </div>
+      </dl>
+
       <div className="tradeForm__field" style={{ marginBottom: "var(--space-4)" }}>
-        <label className="tradeForm__label" htmlFor="marketdata-token">API token</label>
+        <label className="tradeForm__label" htmlFor="marketdata-token">
+          MarketData.app API token
+        </label>
         <div className="secretField">
           <input
             id="marketdata-token"
@@ -75,7 +106,7 @@ export function MarketDataCard() {
             type={show ? "text" : "password"}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="paste your token"
+            placeholder="paste your MarketData.app token"
             // Keep API tokens out of browser password managers.
             autoComplete="new-password"
             data-1p-ignore
@@ -99,8 +130,8 @@ export function MarketDataCard() {
       </div>
 
       <div className="ibkrActions">
-        <Button onClick={onSave} disabled={!dirty}>
-          Save
+        <Button variant={dirty ? "primary" : "default"} onClick={onSave} disabled={!dirty}>
+          Save token
         </Button>
         {token && (
           <ConfirmButton
@@ -114,11 +145,91 @@ export function MarketDataCard() {
             Remove
           </ConfirmButton>
         )}
+        <a
+          href="https://www.marketdata.app/dashboard"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn"
+        >
+          <span>Open MarketData.app</span>
+          <ExternalLink size={12} strokeWidth={1.75} />
+        </a>
         <span className={`syncStatus syncStatus--${token ? "ok" : "idle"}`}>
           <i aria-hidden />
           {token ? "Connected" : "Not set"}
         </span>
       </div>
+
+      {token ? (
+        <div className="ibkrGuide__extras" style={{ marginTop: "var(--space-4)" }}>
+          <details className="ibkrGuide__extra">
+            <summary>How to get or rotate a MarketData.app token</summary>
+            <div className="ibkrGuide__extraBody">
+              <MarketDataSteps />
+            </div>
+          </details>
+        </div>
+      ) : (
+        <div className="marketGuide">
+          <div className="marketGuide__head">How to get a token (2 minutes)</div>
+          <MarketDataSteps />
+        </div>
+      )}
     </section>
+  );
+}
+
+function MarketDataSteps() {
+  return (
+    <ol className="ibkrHelp">
+      <GuideStep n={1} title="Create a MarketData.app account">
+        <p>
+          Sign up at{" "}
+          <a
+            href="https://www.marketdata.app/dashboard"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            marketdata.app/dashboard
+          </a>
+          . The <strong>Free Forever</strong> tier includes{" "}
+          <code>100</code> API requests/day (enough for a handful of open
+          contracts); pick a paid plan if you track many open option positions or
+          refresh frequently.
+        </p>
+      </GuideStep>
+
+      <GuideStep n={2} title="Copy your API token">
+        <p>
+          In the MarketData.app dashboard, open <strong>API Tokens</strong> and
+          copy your personal token.
+        </p>
+      </GuideStep>
+
+      <GuideStep n={3} title="Paste &amp; save above">
+        <p>
+          Paste the token into <strong>MarketData.app API token</strong> above and
+          press <strong>Save token</strong>. Open US equity option marks and charts
+          refresh automatically.
+        </p>
+        <p className="ibkrGuide__hint">
+          Closed option trades, multi-leg spreads, futures, and account NAV always
+          come from your IBKR Flex statement — no extra subscription needed for
+          those.
+        </p>
+      </GuideStep>
+    </ol>
+  );
+}
+
+function GuideStep({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <li className="ibkrHelp__step">
+      <span className="ibkrHelp__num" aria-hidden>{n}</span>
+      <div>
+        <div className="ibkrHelp__title">{title}</div>
+        <div className="ibkrHelp__body">{children}</div>
+      </div>
+    </li>
   );
 }

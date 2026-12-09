@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Holding } from "@/lib/mock";
@@ -9,6 +10,7 @@ import {
   useAccountValueCents,
   useAccounts,
   useHoldingsMetrics,
+  useMarketDataToken,
   type HoldingMetrics,
 } from "@/store/selectors";
 import { HoldingDetail } from "./HoldingDetail";
@@ -26,7 +28,10 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
   const accounts = useAccounts();
   const totalValueCents = useAccountValueCents(accountId ?? "");
   const baseCurrency = useAccountBaseCurrency(accountId);
+  const marketDataToken = useMarketDataToken();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const needsOptionToken =
+    !marketDataToken && metrics.some((m) => parseOccSymbol(m.holding.symbol) != null);
 
   const accountNameById = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.name])),
@@ -89,41 +94,54 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
   const colSpan = columns.length;
 
   return (
-    <SortableTable
-      className="holdings"
-      minWidth={760}
-      data={metrics}
-      columns={columns}
-      getRowId={(m) => rowKey(m.holding)}
-      initialSorting={[{ id: "value", desc: true }]}
-      renderRow={(m) => {
-        const key = rowKey(m.holding);
-        return (
-          <HoldingRow
-            metrics={m}
-            rowId={key}
-            accountName={accountNameById.get(m.holding.accountId) ?? "—"}
-            isOpen={expanded === key}
-            onToggle={toggle}
-            showAccount={showAccount}
-            showWeight={showWeight}
-            totalValueCents={totalValueCents}
-            colSpan={colSpan}
-          />
-        );
-      }}
-      footer={
-        showCashRow ? (
-          <CashRow
-            cashCents={cashCents!}
-            currency={baseCurrency}
-            totalValueCents={totalValueCents}
-            showAccount={showAccount}
-            showWeight={showWeight}
-          />
-        ) : null
-      }
-    />
+    <>
+      <SortableTable
+        className="holdings"
+        minWidth={760}
+        data={metrics}
+        columns={columns}
+        getRowId={(m) => rowKey(m.holding)}
+        initialSorting={[{ id: "value", desc: true }]}
+        renderRow={(m) => {
+          const key = rowKey(m.holding);
+          return (
+            <HoldingRow
+              metrics={m}
+              rowId={key}
+              accountName={accountNameById.get(m.holding.accountId) ?? "—"}
+              isOpen={expanded === key}
+              onToggle={toggle}
+              showAccount={showAccount}
+              showWeight={showWeight}
+              totalValueCents={totalValueCents}
+              colSpan={colSpan}
+            />
+          );
+        }}
+        footer={
+          showCashRow ? (
+            <CashRow
+              cashCents={cashCents!}
+              currency={baseCurrency}
+              totalValueCents={totalValueCents}
+              showAccount={showAccount}
+              showWeight={showWeight}
+            />
+          ) : null
+        }
+      />
+      {needsOptionToken && (
+        <div className="holdings__notice">
+          <span>
+            Open US equity options are using IBKR's last EOD mark. Live option marks and
+            charts require a MarketData.app API token (free tier or paid).
+          </span>
+          <Link to="/settings?focus=marketdata" className="holdings__noticeLink">
+            Add token &amp; setup guide →
+          </Link>
+        </div>
+      )}
+    </>
   );
 }
 

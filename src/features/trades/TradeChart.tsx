@@ -358,15 +358,17 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
   let overlayBody: React.ReactNode = null;
   if (!showLoadingOverlay) {
     if (brokerMarked) {
-      overlayLabel = "No price chart";
-      overlayBody = "Futures and futures options are valued from your broker fills.";
+      overlayLabel = "No live futures chart";
+      overlayBody =
+        "Futures and futures options are valued from your IBKR Flex marks & fills — live futures feeds aren't supported yet.";
     } else if (optionNoToken) {
-      overlayLabel = "Option pricing needs a token";
+      overlayLabel = "Live option data requires a token";
       overlayBody = (
         <>
-          Add a free MarketData.app token to chart this open contract.{" "}
+          Add your MarketData.app API token (free tier or paid) to chart open US equity
+          options.{" "}
           <Link to="/settings?focus=marketdata" style={{ color: "var(--accent)", fontWeight: 500 }}>
-            Add token →
+            Setup guide →
           </Link>
         </>
       );

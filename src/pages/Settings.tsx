@@ -4,7 +4,15 @@ import { useSearchParams } from "react-router-dom";
 import { Topbar } from "@/components/layout";
 import { AccountFormModal } from "@/components/ui";
 import { AccountSettings, DataSettings, MarketDataCard } from "@/features/settings";
-import { useAccounts, useIbkrConnections, useSelectedAccountId, useSetSelectedAccount } from "@/store/selectors";
+import { parseOccSymbol } from "@/lib/optionSymbol";
+import {
+  useAccounts,
+  useHoldings,
+  useIbkrConnections,
+  useMarketDataToken,
+  useSelectedAccountId,
+  useSetSelectedAccount,
+} from "@/store/selectors";
 
 type Section = "account" | "integrations" | "data";
 
@@ -16,7 +24,10 @@ type Section = "account" | "integrations" | "data";
  */
 export function Settings() {
   const accounts = useAccounts();
+  const holdings = useHoldings();
   const connections = useIbkrConnections();
+  const marketDataToken = useMarketDataToken();
+  const hasOpenOptions = holdings.some((h) => parseOccSymbol(h.symbol) != null);
   const selectedId = useSelectedAccountId();
   const setSelected = useSetSelectedAccount();
   const [params, setParams] = useSearchParams();
@@ -99,6 +110,18 @@ export function Settings() {
           >
             <Plug size={13} strokeWidth={1.5} />
             <span className="settingsNav__label">Integrations</span>
+            {marketDataToken ? (
+              <span className="settingsNav__sync" title="MarketData.app token connected">
+                LIVE
+              </span>
+            ) : hasOpenOptions ? (
+              <span
+                className="settingsNav__sync settingsNav__sync--warn"
+                title="Add a MarketData.app token for live option marks & charts"
+              >
+                SETUP
+              </span>
+            ) : null}
           </button>
           <button
             type="button"

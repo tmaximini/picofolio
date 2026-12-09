@@ -176,7 +176,9 @@ export function HoldingDetail({ holding }: HoldingDetailProps) {
         </div>
 
         {isBrokerMarked ? (
-          <ChartFallback>Broker-marked contract — live chart unavailable</ChartFallback>
+          <ChartFallback>
+            Valued from IBKR Flex marks &amp; fills — live futures feeds aren't supported yet
+          </ChartFallback>
         ) : isOption && optErrorKind === "no-token" ? (
           <OptionPricingHint />
         ) : isOption && optErrorKind != null ? (
@@ -315,13 +317,14 @@ function ChartLoading({ height }: { height: number }) {
 function OptionPricingHint() {
   return (
     <div className="priceChart priceChart--fallback">
-      <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-sm)" }}>
-        Option pricing needs a free MarketData.app token.{" "}
+      <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-sm)", textAlign: "center", maxWidth: "46ch", lineHeight: 1.5 }}>
+        Live option marks &amp; charts require your own MarketData.app API token (free
+        tier available, paid for higher limits).{" "}
         <Link
           to="/settings?focus=marketdata"
           style={{ color: "var(--accent)", fontWeight: 500 }}
         >
-          Add token →
+          Add token &amp; setup steps →
         </Link>
       </span>
     </div>
