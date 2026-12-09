@@ -3,12 +3,15 @@ import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Holding } from "@/lib/mock";
+import type { HoldingsRowItem, OptionGroupRow } from "@/lib/holdingGroups";
+import { formatLegTag } from "@/lib/optionStrategy";
 import { contractMultiplier, formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import {
   useAccountBaseCurrency,
   useAccountValueCents,
   useAccounts,
+  useGroupedHoldings,
   useHoldingsMetrics,
   useMarketDataToken,
   useOptionPricingError,
@@ -26,6 +29,7 @@ type HoldingsTableProps = {
 
 export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {}) {
   const metrics = useHoldingsMetrics(accountId);
+  const rows = useGroupedHoldings(accountId);
   const accounts = useAccounts();
   const totalValueCents = useAccountValueCents(accountId ?? "");
   const baseCurrency = useAccountBaseCurrency(accountId);
@@ -46,7 +50,6 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
     [accounts],
   );
 
-  const rowKey = (h: Holding) => `${h.accountId}:${h.symbol}`;
   const toggle = (key: string) =>
     setExpanded((cur) => (cur === key ? null : key));
 
@@ -55,46 +58,94 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
   const showCashRow = Boolean(accountId) && cashCents != null;
 
   // Headless column model — drives the header row + sorting. The numbers come
-  // from the precomputed metrics so Value/Day/P&L sort correctly.
-  const columns = useMemo<ColumnDef<HoldingMetrics>[]>(() => {
+  // from the precomputed metrics / grouped spread aggregates so sorting works
+  // seamlessly across stocks, standalone options, futures, and multi-leg spreads.
+  const columns = useMemo<ColumnDef<HoldingsRowItem>[]>(() => {
     const numMeta = { meta: { align: "right" as const }, sortUndefined: "last" as const };
-    const cols: ColumnDef<HoldingMetrics>[] = [
+    const cols: ColumnDef<HoldingsRowItem>[] = [
       { id: "caret", header: "", enableSorting: false },
       {
         id: "symbol",
         header: "Symbol",
-        accessorFn: (m) => parseOccSymbol(m.holding.symbol)?.underlying ?? m.holding.symbol,
+        accessorFn: (item) =>
+          item.kind === "option-group"
+            ? item.underlying
+            : (parseOccSymbol(item.metrics.holding.symbol)?.underlying ??
+              item.metrics.holding.symbol),
       },
     ];
     if (showAccount) {
       cols.push({
         id: "account",
         header: "Account",
-        accessorFn: (m) => accountNameById.get(m.holding.accountId) ?? "",
+        accessorFn: (item) =>
+          accountNameById.get(
+            item.kind === "option-group" ? item.accountId : item.metrics.holding.accountId,
+          ) ?? "",
       });
     }
     cols.push(
-      { id: "qty", header: "Qty", accessorFn: (m) => m.holding.qty, ...numMeta },
-      { id: "price", header: "Price", accessorFn: (m) => m.priceCents ?? undefined, ...numMeta },
-      { id: "value", header: "Value", accessorFn: (m) => m.valueCents ?? undefined, ...numMeta },
+      {
+        id: "qty",
+        header: "Qty",
+        accessorFn: (item) =>
+          item.kind === "option-group" ? item.qty : item.metrics.holding.qty,
+        ...numMeta,
+      },
+      {
+        id: "price",
+        header: "Price",
+        accessorFn: (item) =>
+          item.kind === "option-group"
+            ? (item.netPriceCents ?? undefined)
+            : (item.metrics.priceCents ?? undefined),
+        ...numMeta,
+      },
+      {
+        id: "value",
+        header: "Value",
+        accessorFn: (item) =>
+          item.kind === "option-group"
+            ? (item.valueCents ?? undefined)
+            : (item.metrics.valueCents ?? undefined),
+        ...numMeta,
+      },
     );
     if (showWeight) {
       cols.push({
         id: "weight",
         header: "Weight",
-        accessorFn: (m) =>
-          m.holding.market !== "FUTURE" &&
-          m.valueCents != null &&
-          totalValueCents != null &&
-          totalValueCents > 0
-            ? m.valueCents / totalValueCents
-            : undefined,
+        accessorFn: (item) => {
+          if (item.kind === "single" && item.metrics.holding.market === "FUTURE") {
+            return undefined;
+          }
+          const v = item.kind === "option-group" ? item.valueCents : item.metrics.valueCents;
+          return v != null && totalValueCents != null && totalValueCents > 0
+            ? v / totalValueCents
+            : undefined;
+        },
         ...numMeta,
       });
     }
     cols.push(
-      { id: "day", header: "Day", accessorFn: (m) => m.dayCents ?? undefined, ...numMeta },
-      { id: "unreal", header: "Unreal. P/L", accessorFn: (m) => m.unrealCents ?? undefined, ...numMeta },
+      {
+        id: "day",
+        header: "Day",
+        accessorFn: (item) =>
+          item.kind === "option-group"
+            ? (item.dayCents ?? undefined)
+            : (item.metrics.dayCents ?? undefined),
+        ...numMeta,
+      },
+      {
+        id: "unreal",
+        header: "Unreal. P/L",
+        accessorFn: (item) =>
+          item.kind === "option-group"
+            ? (item.unrealCents ?? undefined)
+            : (item.metrics.unrealCents ?? undefined),
+        ...numMeta,
+      },
     );
     return cols;
   }, [showAccount, showWeight, accountNameById, totalValueCents]);
@@ -106,26 +157,36 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
       <SortableTable
         className="holdings"
         minWidth={760}
-        data={metrics}
+        data={rows}
         columns={columns}
-        getRowId={(m) => rowKey(m.holding)}
+        getRowId={(item) => item.id}
         initialSorting={[{ id: "value", desc: true }]}
-        renderRow={(m) => {
-          const key = rowKey(m.holding);
-          return (
-            <HoldingRow
-              metrics={m}
-              rowId={key}
-              accountName={accountNameById.get(m.holding.accountId) ?? "—"}
-              isOpen={expanded === key}
+        renderRow={(item) =>
+          item.kind === "option-group" ? (
+            <OptionGroupRowView
+              group={item}
+              accountName={accountNameById.get(item.accountId) ?? "—"}
+              isOpen={expanded === item.id}
               onToggle={toggle}
               showAccount={showAccount}
               showWeight={showWeight}
               totalValueCents={totalValueCents}
               colSpan={colSpan}
             />
-          );
-        }}
+          ) : (
+            <HoldingRow
+              metrics={item.metrics}
+              rowId={item.id}
+              accountName={accountNameById.get(item.metrics.holding.accountId) ?? "—"}
+              isOpen={expanded === item.id}
+              onToggle={toggle}
+              showAccount={showAccount}
+              showWeight={showWeight}
+              totalValueCents={totalValueCents}
+              colSpan={colSpan}
+            />
+          )
+        }
         footer={
           showCashRow ? (
             <CashRow
@@ -436,6 +497,260 @@ function ExpandRow({ holding, open, colSpan }: ExpandRowProps) {
         <div className={open ? "rowExpand rowExpand--open" : "rowExpand"}>
           <div className="rowExpand__inner">
             {render ? <HoldingDetail holding={holding} /> : null}
+          </div>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+type OptionGroupRowViewProps = {
+  group: OptionGroupRow;
+  accountName: string;
+  isOpen: boolean;
+  onToggle: (rowId: string) => void;
+  showAccount: boolean;
+  showWeight: boolean;
+  totalValueCents: number | null;
+  colSpan: number;
+};
+
+function OptionGroupRowView({
+  group,
+  accountName,
+  isOpen,
+  onToggle,
+  showAccount,
+  showWeight,
+  totalValueCents,
+  colSpan,
+}: OptionGroupRowViewProps) {
+  const weight =
+    showWeight && group.valueCents != null && totalValueCents != null && totalValueCents > 0
+      ? group.valueCents / totalValueCents
+      : null;
+
+  const positionSummary =
+    group.netPriceCents != null
+      ? `${group.qty.toLocaleString("en-US")} × ${formatMoney(group.netPriceCents, group.currency)}`
+      : group.qty.toLocaleString("en-US");
+
+  return (
+    <Fragment>
+      <tr
+        className={isOpen ? "holdings__row holdings__row--open" : "holdings__row"}
+        onClick={() => onToggle(group.id)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggle(group.id);
+          }
+        }}
+        tabIndex={0}
+        aria-expanded={isOpen}
+      >
+        <td className="holdings__caret" data-col="caret">
+          <ChevronRight size={14} strokeWidth={1.75} />
+        </td>
+        <td data-col="symbol">
+          <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
+              <span style={{ fontWeight: 500 }}>{group.underlying}</span>
+              <span className="tradeTable__marketBadge tradeTable__marketBadge--combo">
+                {group.badge}
+              </span>
+              <span className="holdingsGroup__strategy">{group.strategy}</span>
+            </span>
+            <span
+              style={{
+                color: "var(--text-tertiary)",
+                fontSize: "var(--text-xs)",
+                fontFamily: "var(--font-mono)",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {group.summary}
+            </span>
+            <span className="holdings__position">{positionSummary}</span>
+          </div>
+        </td>
+        {showAccount && (
+          <td data-col="account" style={{ color: "var(--text-secondary)" }}>
+            {accountName}
+          </td>
+        )}
+        <td
+          className="num"
+          data-col="qty"
+          style={{ color: "var(--text-secondary)" }}
+          title={
+            group.isRatio
+              ? group.legs
+                  .map((m) => `${m.holding.qty > 0 ? "+" : ""}${m.holding.qty}`)
+                  .join(" / ")
+              : `${group.qty} ${group.qty === 1 ? "spread" : "spreads"}`
+          }
+        >
+          {group.qty.toLocaleString("en-US")}
+        </td>
+        <td className="num" data-col="price" style={{ color: "var(--text-secondary)" }}>
+          {group.netPriceCents != null ? (
+            formatMoney(group.netPriceCents, group.currency)
+          ) : (
+            <Dash />
+          )}
+        </td>
+        <td className="num" data-col="value">
+          {group.valueCents != null ? (
+            formatMoney(group.valueCents, group.baseCurrency)
+          ) : (
+            <Dash />
+          )}
+        </td>
+        {showWeight && (
+          <td className="num" data-col="weight" style={{ color: "var(--text-secondary)" }}>
+            {weight != null ? formatPct(weight).replace("+", "") : <Dash />}
+          </td>
+        )}
+        <td className="num" data-col="day">
+          {group.dayCents != null ? (
+            <UnrealizedCell
+              cents={group.dayCents}
+              pct={group.dayPct}
+              currency={group.baseCurrency}
+            />
+          ) : (
+            <Pct value={group.dayPct} />
+          )}
+        </td>
+        <td className="num" data-col="unreal">
+          <UnrealizedCell
+            cents={group.unrealCents}
+            pct={group.unrealPct}
+            currency={group.baseCurrency}
+          />
+        </td>
+      </tr>
+      <GroupExpandRow group={group} open={isOpen} colSpan={colSpan} />
+    </Fragment>
+  );
+}
+
+function GroupExpandRow({
+  group,
+  open,
+  colSpan,
+}: {
+  group: OptionGroupRow;
+  open: boolean;
+  colSpan: number;
+}) {
+  const [render, setRender] = useState(open);
+  const [expandedLeg, setExpandedLeg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setRender(true);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setRender(false);
+      setExpandedLeg(null);
+    }, 280);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  return (
+    <tr className="holdings__expand" aria-hidden={!open}>
+      <td colSpan={colSpan} className="holdings__expandCell">
+        <div className={open ? "rowExpand rowExpand--open" : "rowExpand"}>
+          <div className="rowExpand__inner">
+            {render ? (
+              <div className="holdingsGroup">
+                <div className="holdingsGroup__head">
+                  <span className="holdingsGroup__headLabel">
+                    {group.strategy} · {group.legs.length} legs
+                  </span>
+                  <span className="holdingsGroup__headHint">
+                    Click a leg to inspect chart &amp; edit
+                  </span>
+                </div>
+                <div className="holdingsGroup__list" role="list">
+                  {group.legs.map((leg) => {
+                    const key = leg.holding.symbol;
+                    const legOpen = expandedLeg === key;
+                    const side = leg.holding.qty >= 0 ? "LONG" : "SHORT";
+                    const tag = formatLegTag(
+                      { symbol: leg.holding.symbol, side, executions: [] },
+                      group.multiExpiry,
+                    );
+                    const qtySigned =
+                      leg.holding.qty > 0
+                        ? `+${leg.holding.qty.toLocaleString("en-US")}`
+                        : leg.holding.qty.toLocaleString("en-US");
+                    return (
+                      <div key={key} className="holdingsGroup__leg" role="listitem">
+                        <button
+                          type="button"
+                          className={
+                            legOpen
+                              ? "holdingsGroup__legRow holdingsGroup__legRow--open"
+                              : "holdingsGroup__legRow"
+                          }
+                          aria-expanded={legOpen}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedLeg((cur) => (cur === key ? null : key));
+                          }}
+                        >
+                          <span className="holdingsGroup__legCaret" aria-hidden>
+                            <ChevronRight size={12} strokeWidth={1.75} />
+                          </span>
+                          <span className="holdingsGroup__legId">
+                            <span
+                              className={`holdingsGroup__legTag holdingsGroup__legTag--${side.toLowerCase()}`}
+                            >
+                              {tag}
+                            </span>
+                            <span className="holdingsGroup__legMeta num">
+                              {qtySigned} · avg {formatMoney(leg.holding.avgCostCents, leg.currency)}
+                            </span>
+                          </span>
+                          <span className="holdingsGroup__legCol num">
+                            <span className="holdingsGroup__colLabel">Mark</span>
+                            {leg.priceCents != null ? (
+                              formatMoney(leg.priceCents, leg.currency)
+                            ) : (
+                              <Dash />
+                            )}
+                          </span>
+                          <span className="holdingsGroup__legCol num">
+                            <span className="holdingsGroup__colLabel">Value</span>
+                            {leg.valueCents != null ? (
+                              formatMoney(leg.valueCents, leg.baseCurrency)
+                            ) : (
+                              <Dash />
+                            )}
+                          </span>
+                          <span className="holdingsGroup__legCol holdingsGroup__legCol--unreal num">
+                            <UnrealizedCell
+                              cents={leg.unrealCents}
+                              pct={leg.unrealPct}
+                              currency={leg.baseCurrency}
+                            />
+                          </span>
+                        </button>
+                        {legOpen && (
+                          <div className="holdingsGroup__legDetail">
+                            <HoldingDetail holding={leg.holding} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </td>
