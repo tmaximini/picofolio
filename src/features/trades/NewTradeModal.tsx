@@ -68,6 +68,7 @@ export function NewTradeModal({ onClose, initialSymbol, prefill, onSaved }: NewT
               symbol: data.symbol,
               market: data.market,
               side: data.side,
+              ...(data.multiplier != null ? { multiplier: data.multiplier } : {}),
               targetCents: data.targetCents,
               stopCents: data.stopCents,
               executions: data.executions,

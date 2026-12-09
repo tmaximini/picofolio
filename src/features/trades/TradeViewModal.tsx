@@ -99,6 +99,7 @@ export function TradeViewModal({ tradeId, onClose }: TradeViewModalProps) {
                   market: data.market,
                   symbol: data.symbol,
                   side: data.side,
+                  multiplier: data.multiplier,
                   targetCents: data.targetCents,
                   stopCents: data.stopCents,
                   executions: data.executions,
@@ -126,7 +127,7 @@ export function TradeViewModal({ tradeId, onClose }: TradeViewModalProps) {
 
   // Headline P/L: live unrealized for an OPEN stock position (current price vs
   // entry × qty × multiplier), realized for a closed trade.
-  const mult = contractMultiplier(trade.symbol);
+  const mult = contractMultiplier(trade.symbol, trade.multiplier);
   const livePriceCents = latest != null ? Math.round(latest * 100) : null;
   const liveUnrealCents =
     isOpenStock && livePriceCents != null && tot.avgEntryCents != null

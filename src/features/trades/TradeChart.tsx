@@ -28,6 +28,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Link } from "react-router-dom";
+import { useOptionPriceErrorMessage } from "@/store/selectors";
 import { coalesceExecutions, deriveTotals } from "@/lib/tradeMath";
 import type { Trade } from "@/lib/trades";
 import {
@@ -60,6 +61,7 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Area"> | ISeriesApi<"Baseline"> | null>(null);
 
+  const optErrorMsg = useOptionPriceErrorMessage(trade.symbol);
   const {
     isIntraday,
     intraStartKey,
@@ -69,6 +71,7 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
     isOption,
     isOpen,
     closedOption,
+    brokerMarked,
     points,
     loading,
     error,
@@ -346,29 +349,44 @@ export function TradeChart({ trade, height = 240 }: TradeChartProps) {
   // modal (at which point the data is already cached so no Loading branch).
   // Option-specific states (no-token hint, fetch failure, closed-option note)
   // take priority over the generic equity messaging.
-  const optionNoToken = isOption && isOpen && optErrorKind === "no-token";
+  const optionNoToken = !brokerMarked && isOption && isOpen && optErrorKind === "no-token";
   const optionFetchFail =
-    isOption && isOpen && (optErrorKind === "not-found" || optErrorKind === "fetch");
+    !brokerMarked && isOption && isOpen && (optErrorKind === "not-found" || optErrorKind === "fetch");
 
-  const showLoadingOverlay = loading && !error && !noData && !closedOption;
+  const showLoadingOverlay = loading && !error && !noData && !closedOption && !brokerMarked;
 
   // Resolve the no-data overlay content once, by priority.
   let overlayLabel: string | null = null;
   let overlayBody: React.ReactNode = null;
   if (!showLoadingOverlay) {
-    if (optionNoToken) {
-      overlayLabel = "Option pricing needs a token";
+    if (brokerMarked) {
+      overlayLabel = "No live futures chart";
+      overlayBody =
+        "Futures and futures options are valued from your IBKR Flex marks & fills — live futures feeds aren't supported yet.";
+    } else if (optionNoToken) {
+      overlayLabel = "Live option data requires a token";
       overlayBody = (
         <>
-          Add a free MarketData.app token to chart this open contract.{" "}
+          Add your MarketData.app API token (free tier or paid) to chart open US equity
+          options.{" "}
           <Link to="/settings?focus=marketdata" style={{ color: "var(--accent)", fontWeight: 500 }}>
-            Add token →
+            Setup guide →
           </Link>
         </>
       );
     } else if (optionFetchFail) {
-      overlayLabel = "No chart data";
-      overlayBody = "Couldn't fetch pricing for this contract.";
+      overlayLabel = optErrorKind === "fetch" ? "Option data unavailable" : "No chart data";
+      overlayBody =
+        optErrorKind === "fetch" ? (
+          <>
+            {optErrorMsg ?? "MarketData.app request failed"}.{" "}
+            <Link to="/settings?focus=marketdata" style={{ color: "var(--accent)", fontWeight: 500 }}>
+              Check token in Settings →
+            </Link>
+          </>
+        ) : (
+          "Couldn't fetch pricing for this contract."
+        );
     } else if (closedOption) {
       overlayLabel = "No price chart";
       overlayBody = "Closed option trades are valued from your IBKR fills.";

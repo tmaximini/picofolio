@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useStore } from "./index";
-import { resolveEffectiveTrackFrom } from "./selectors";
+import {
+  accountValueCentsOf,
+  holdingBasisCents,
+  holdingValueCents,
+  resolveEffectiveTrackFrom,
+} from "./selectors";
 import { deriveTotals } from "@/lib/tradeMath";
 import { computePctSeries } from "@/lib/perf";
 import { computePerformance } from "@/lib/performance";
@@ -133,6 +138,58 @@ describe("store & financial integrity", () => {
     });
     expect(contractMultiplier("MSFT260529C00465000")).toBe(100);
     expect(parseOccSymbol("025560.KS")).toBeNull();
+  });
+
+  it("scales futures P&L, R-multiple, and holdings notional by multiplier without inflating account equity", () => {
+    expect(contractMultiplier("ESZ6", 50)).toBe(50);
+    expect(contractMultiplier("ESZ6")).toBe(1);
+
+    const futTrade: Trade = {
+      id: "t-fut",
+      accountId: "a1",
+      symbol: "ESZ6",
+      market: "FUTURE",
+      side: "LONG",
+      multiplier: 50,
+      stopCents: 589500, // 5 pts risk × 2 × 50 = $500
+      tags: [],
+      executions: [
+        { id: "e1", action: "BUY", at: "2026-09-10T14:00:00Z", qty: 2, priceCents: 590000, feeCents: 225 },
+        { id: "e2", action: "SELL", at: "2026-09-10T15:30:00Z", qty: 2, priceCents: 591000, feeCents: 225 },
+      ],
+    };
+    const tot = deriveTotals(futTrade);
+    expect(tot.entryTotalCents).toBe(59_000_000); // $590,000 notional
+    expect(tot.returnCents).toBe(99_550); // +$995.50
+    expect(tot.rMultiple).toBeCloseTo(995.5 / 500, 4);
+
+    // Import an open futures position alongside $50k cash: notional is $300,500
+    // (+$500 unrealized), while account equity stays at $50,000 cash (variation
+    // margin is settled into cash on IBKR).
+    const acctId = useStore.getState().addAccount({ name: "Futures", source: "ibkr" });
+    const xml = `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U1">
+      <OpenPositions>
+        <OpenPosition accountId="U1" symbol="ESZ6" assetCategory="FUT" currency="USD" listingExchange="CME"
+          position="1" costBasisPrice="6000" markPrice="6010" multiplier="50" />
+      </OpenPositions>
+      <CashReport>
+        <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" endingCash="50000" />
+      </CashReport>
+    </FlexStatement></FlexStatements></FlexQueryResponse>`;
+    useStore.getState().importIbkrXml(xml, acctId);
+
+    const state = useStore.getState();
+    const acct = state.accounts.find((a) => a.id === acctId)!;
+    const rows = state.holdings.filter((h) => h.accountId === acctId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.market).toBe("FUTURE");
+    expect(rows[0]!.multiplier).toBe(50);
+
+    const notional = holdingValueCents(rows[0]!, state.prices, state.optionPrices);
+    const basis = holdingBasisCents(rows[0]!);
+    expect(notional).toBe(30_050_000); // $300,500 notional
+    expect(notional! - basis).toBe(50_000); // +$500 unrealized P&L
+    expect(accountValueCentsOf(acct, rows, state.prices, state.optionPrices)).toBe(5_000_000); // $50,000 cash equity
   });
 
   it("resolveEffectiveTrackFrom auto-detects resets only on DU paper accounts and respects manual trackFrom overrides", () => {

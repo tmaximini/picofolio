@@ -114,6 +114,7 @@ function deriveSingleLeg(
   side: Side,
   executions: TradeExecution[],
   stopCents?: number,
+  explicitMultiplier?: number,
 ): TradeTotals & { openingQty: number; closingQty: number; lastClosingAt: string | null } {
   const openingAction = side === "LONG" ? "BUY" : "SELL";
 
@@ -146,9 +147,9 @@ function deriveSingleLeg(
   const positionQty = openingQty - closingQty;
   const matchedQty = Math.min(openingQty, closingQty);
 
-  // Options settle per 100-share contract: monetary totals scale by the
-  // contract multiplier while the per-share price (avgEntry/avgExit) does not.
-  const mult = contractMultiplier(symbol);
+  // Options and futures settle per contract: monetary totals scale by the
+  // contract multiplier while the per-unit price (avgEntry/avgExit) does not.
+  const mult = contractMultiplier(symbol, explicitMultiplier);
 
   const avgEntryCents = openingQty > 0 ? Math.round(openingNotionalCents / openingQty) : null;
   const avgExitCents = closingQty > 0 ? Math.round(closingNotionalCents / closingQty) : null;
@@ -317,6 +318,7 @@ export function deriveTotals(trade: Trade): TradeTotals {
     trade.side,
     trade.executions,
     trade.stopCents,
+    trade.multiplier,
   );
   return totals;
 }

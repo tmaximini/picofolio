@@ -27,11 +27,15 @@ const OCC_RE = /^([A-Z][A-Z0-9.\-]{0,5})\s*(\d{6})([CP])(\d{8})$/;
 export const OPTION_MULTIPLIER = 100;
 
 /**
- * Price→value multiplier for a symbol. Options trade per share but settle
- * per 100-share contract, so qty × price × 100. Everything else is ×1.
- * (Futures multipliers vary by product; not modelled yet — they stay ×1.)
+ * Price→value multiplier for a contract. Honors an explicit broker/manual
+ * multiplier when provided (e.g. 50 for ES, 20 for NQ, 5 for MES, 100 for
+ * options); otherwise defaults to 100 for OCC option symbols and 1 for
+ * equities and other spot instruments.
  */
-export function contractMultiplier(symbol: string): number {
+export function contractMultiplier(symbol: string, explicitMultiplier?: number): number {
+  if (explicitMultiplier != null && Number.isFinite(explicitMultiplier) && explicitMultiplier > 0) {
+    return explicitMultiplier;
+  }
   return parseOccSymbol(symbol) ? OPTION_MULTIPLIER : 1;
 }
 

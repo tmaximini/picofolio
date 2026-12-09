@@ -2,7 +2,7 @@ import { forwardRef } from "react";
 import { ArrowUpRight, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 import { Button, ConfirmButton, Kbd } from "@/components/primitives";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
-import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
+import { contractMultiplier, formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
 import {
   formatLegTag,
   formatStrategyBadge,
@@ -51,11 +51,13 @@ export const ReviewPanel = forwardRef<HTMLTextAreaElement, ReviewPanelProps>(fun
   const done = isReviewed(review);
   // Size traded: spread count for multi-leg strategies, opening side qty otherwise.
   const qty = tradeQty(trade);
+  const isContract = opt != null || trade.market === "OPTION" || trade.market === "FUTURE";
+  const mult = contractMultiplier(trade.symbol, trade.multiplier);
   const unit = multi
     ? qty === 1
       ? "spread"
       : "spreads"
-    : opt
+    : isContract
       ? qty === 1
         ? "contract"
         : "contracts"
@@ -69,7 +71,9 @@ export const ReviewPanel = forwardRef<HTMLTextAreaElement, ReviewPanelProps>(fun
         ? `${formatMoney(tot.entryTotalCents, currency, true)} cr · ${formatMoney(tot.riskBasisCents, currency, true)} risk`
         : `${formatMoney(tot.entryTotalCents, currency, true)} credit`
       : `${formatMoney(tot.entryTotalCents, currency, true)} debit`
-    : `${formatMoney(tot.entryTotalCents, currency, true)} in`;
+    : trade.market === "FUTURE"
+      ? `${mult !== 1 ? `×${mult} · ` : ""}${formatMoney(tot.entryTotalCents, currency, true)} notional`
+      : `${formatMoney(tot.entryTotalCents, currency, true)} in`;
 
   const multiExpiries = multi
     ? new Set(trade.legs.map((l) => parseOccSymbol(l.symbol)?.expiry ?? "")).size > 1
@@ -84,13 +88,15 @@ export const ReviewPanel = forwardRef<HTMLTextAreaElement, ReviewPanelProps>(fun
             <span className="tradeTable__marketBadge tradeTable__marketBadge--combo">
               {formatStrategyBadge(trade.strategy)}
             </span>
-          ) : (
-            opt && (
-              <span className={`tradeTable__marketBadge tradeTable__marketBadge--${opt.type === "CALL" ? "call" : "put"}`}>
-                {opt.type}
-              </span>
-            )
-          )}
+          ) : opt ? (
+            <span className={`tradeTable__marketBadge tradeTable__marketBadge--${opt.type === "CALL" ? "call" : "put"}`}>
+              {opt.type}
+            </span>
+          ) : trade.market === "FUTURE" || trade.market === "OPTION" ? (
+            <span className="tradeTable__marketBadge">
+              {trade.market === "FUTURE" ? "FUT" : "OPT"}
+            </span>
+          ) : null}
           <span className="reviewPanel__side">
             {multi ? trade.strategy ?? "Combo" : trade.side === "LONG" ? "Long" : "Short"}
           </span>

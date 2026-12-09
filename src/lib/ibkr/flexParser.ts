@@ -47,6 +47,8 @@ export type ParsedExecution = {
   currency?: string;
   /** IBKR listing exchange code (LSE, KSE, TWSE, …). */
   listingExchange?: string;
+  /** Contract multiplier from IBKR (e.g. 50 for ES, 100 for equity options). */
+  multiplier?: number;
 };
 
 /** A current open position from the Flex <OpenPositions> section. */
@@ -63,6 +65,8 @@ export type ParsedPosition = {
   markPriceCents: number;
   /** ISO 4217 currency the position's prices are denominated in. Absent = USD. */
   currency?: string;
+  /** Contract multiplier from IBKR (e.g. 50 for ES, 100 for options). */
+  multiplier?: number;
 };
 
 /** One day of broker-reported NAV, from the "Net Asset Value (NAV) in Base"
@@ -146,10 +150,23 @@ export type FlexParseResult = {
 const ASSET_CATEGORY_MAP: Record<string, Market> = {
   STK: "STOCK",
   OPT: "OPTION",
+  FOP: "OPTION",
   FUT: "FUTURE",
   CASH: "FOREX",
   CRYPTO: "CRYPTO",
 };
+
+/** Parse IBKR's contract multiplier attribute. Kept whenever it differs from 1
+ *  (or on derivatives), so futures (ES ×50, NQ ×20, MES ×5, …) and options on
+ *  futures carry their exact exchange multiplier without cluttering stock rows. */
+function parseMultiplier(el: Element, market: Market): number | undefined {
+  const raw = el.getAttribute("multiplier");
+  if (!raw) return undefined;
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  if (n === 1 && market !== "FUTURE" && market !== "OPTION") return undefined;
+  return n;
+}
 
 /** Convert IBKR's "YYYYMMDD;HHMMSS" or "YYYYMMDD" to ISO 8601 UTC. */
 function flexDateTimeToISO(raw: string): string | null {
@@ -328,6 +345,7 @@ function parseTradeElement(
     ocRaw === "O" || ocRaw === "C" ? (ocRaw as "O" | "C") : isOptionEvent ? "C" : "";
 
   const ibOrderID = el.getAttribute("ibOrderID") ?? "";
+  const multiplier = parseMultiplier(el, market);
 
   return {
     tradeID,
@@ -343,6 +361,7 @@ function parseTradeElement(
     openClose,
     currency: listing.currency,
     listingExchange: listing.listingExchange,
+    ...(multiplier != null ? { multiplier } : {}),
   };
 }
 
@@ -386,6 +405,7 @@ function parseOpenPositions(
 
     // Last mark price per share/contract (per-share, multiplier excluded).
     const markPriceCents = dollarsStringToCents(el.getAttribute("markPrice"), listing.scale);
+    const multiplier = parseMultiplier(el, market);
 
     out.push({
       symbol: listing.symbol,
@@ -395,6 +415,7 @@ function parseOpenPositions(
       avgCostCents,
       markPriceCents,
       currency: listing.currency,
+      ...(multiplier != null ? { multiplier } : {}),
     });
   }
   if (els.length > 0 && out.length === 0) {
@@ -857,6 +878,8 @@ function buildTradeFromBucket(
   // suffices since it identifies the position's open.
   const id = `ibkr-trade-${bucket[0]!.tradeID}`;
 
+  const multiplier = bucket.find((e) => e.multiplier != null)?.multiplier;
+
   const trade: Trade = {
     id,
     // Raw IBKR account id as a fallback; the store re-stamps this with the
@@ -869,6 +892,7 @@ function buildTradeFromBucket(
     tags: [],
     source: "ibkr",
     currency: bucket[0]!.currency,
+    ...(multiplier != null ? { multiplier } : {}),
   };
 
   // If forceOpen, the user may have closed it manually elsewhere — leave it

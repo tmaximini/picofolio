@@ -1,14 +1,17 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Holding } from "@/lib/mock";
-import { formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
+import { contractMultiplier, formatOptionLabel, parseOccSymbol } from "@/lib/optionSymbol";
 import { formatMoney, formatPct, toneOf } from "@/lib/money";
 import {
   useAccountBaseCurrency,
   useAccountValueCents,
   useAccounts,
   useHoldingsMetrics,
+  useMarketDataToken,
+  useOptionPricingError,
   type HoldingMetrics,
 } from "@/store/selectors";
 import { HoldingDetail } from "./HoldingDetail";
@@ -26,7 +29,17 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
   const accounts = useAccounts();
   const totalValueCents = useAccountValueCents(accountId ?? "");
   const baseCurrency = useAccountBaseCurrency(accountId);
+  const marketDataToken = useMarketDataToken();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const openOptionSymbols = useMemo(
+    () =>
+      metrics
+        .map((m) => m.holding.symbol)
+        .filter((s) => parseOccSymbol(s) != null),
+    [metrics],
+  );
+  const optionFetchError = useOptionPricingError(openOptionSymbols);
+  const needsOptionToken = !marketDataToken && openOptionSymbols.length > 0;
 
   const accountNameById = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.name])),
@@ -70,7 +83,10 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
         id: "weight",
         header: "Weight",
         accessorFn: (m) =>
-          m.valueCents != null && totalValueCents != null && totalValueCents > 0
+          m.holding.market !== "FUTURE" &&
+          m.valueCents != null &&
+          totalValueCents != null &&
+          totalValueCents > 0
             ? m.valueCents / totalValueCents
             : undefined,
         ...numMeta,
@@ -86,41 +102,55 @@ export function HoldingsTable({ accountId, cashCents }: HoldingsTableProps = {})
   const colSpan = columns.length;
 
   return (
-    <SortableTable
-      className="holdings"
-      minWidth={760}
-      data={metrics}
-      columns={columns}
-      getRowId={(m) => rowKey(m.holding)}
-      initialSorting={[{ id: "value", desc: true }]}
-      renderRow={(m) => {
-        const key = rowKey(m.holding);
-        return (
-          <HoldingRow
-            metrics={m}
-            rowId={key}
-            accountName={accountNameById.get(m.holding.accountId) ?? "—"}
-            isOpen={expanded === key}
-            onToggle={toggle}
-            showAccount={showAccount}
-            showWeight={showWeight}
-            totalValueCents={totalValueCents}
-            colSpan={colSpan}
-          />
-        );
-      }}
-      footer={
-        showCashRow ? (
-          <CashRow
-            cashCents={cashCents!}
-            currency={baseCurrency}
-            totalValueCents={totalValueCents}
-            showAccount={showAccount}
-            showWeight={showWeight}
-          />
-        ) : null
-      }
-    />
+    <>
+      <SortableTable
+        className="holdings"
+        minWidth={760}
+        data={metrics}
+        columns={columns}
+        getRowId={(m) => rowKey(m.holding)}
+        initialSorting={[{ id: "value", desc: true }]}
+        renderRow={(m) => {
+          const key = rowKey(m.holding);
+          return (
+            <HoldingRow
+              metrics={m}
+              rowId={key}
+              accountName={accountNameById.get(m.holding.accountId) ?? "—"}
+              isOpen={expanded === key}
+              onToggle={toggle}
+              showAccount={showAccount}
+              showWeight={showWeight}
+              totalValueCents={totalValueCents}
+              colSpan={colSpan}
+            />
+          );
+        }}
+        footer={
+          showCashRow ? (
+            <CashRow
+              cashCents={cashCents!}
+              currency={baseCurrency}
+              totalValueCents={totalValueCents}
+              showAccount={showAccount}
+              showWeight={showWeight}
+            />
+          ) : null
+        }
+      />
+      {(needsOptionToken || optionFetchError) && (
+        <div className="holdings__notice">
+          <span>
+            {needsOptionToken
+              ? "Open US equity options are using IBKR's last EOD mark. Live option marks and charts require a MarketData.app API token (free tier or paid)."
+              : `${optionFetchError} — open US equity options are falling back to IBKR's last EOD mark.`}
+          </span>
+          <Link to="/settings?focus=marketdata" className="holdings__noticeLink">
+            {needsOptionToken ? "Add token & setup guide →" : "Check MarketData.app token →"}
+          </Link>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -150,8 +180,14 @@ function HoldingRow({
   const { holding, priceCents, currency, baseCurrency, valueCents, dayPct, dayCents, unrealCents, unrealPct } =
     metrics;
 
+  // Futures carry notional exposure rather than funded equity, so dividing
+  // notional by account equity would show misleading >100% weights.
   const weight =
-    showWeight && valueCents != null && totalValueCents != null && totalValueCents > 0
+    showWeight &&
+    holding.market !== "FUTURE" &&
+    valueCents != null &&
+    totalValueCents != null &&
+    totalValueCents > 0
       ? valueCents / totalValueCents
       : null;
 
@@ -241,6 +277,37 @@ function HoldingSymbolCell({ holding, position }: { holding: Holding; position: 
           }}
         >
           {formatOptionLabel(opt, { includeType: false })}
+        </span>
+        <span className="holdings__position">{position}</span>
+      </div>
+    );
+  }
+  if (holding.market === "FUTURE" || holding.market === "OPTION") {
+    const mult = contractMultiplier(holding.symbol, holding.multiplier);
+    const badge = holding.market === "FUTURE" ? "FUT" : "OPT";
+    const sub =
+      holding.market === "FUTURE"
+        ? mult !== 1
+          ? `×${mult} · Notional`
+          : "Notional"
+        : mult !== 1
+          ? `×${mult}`
+          : holding.name;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
+          <span style={{ fontWeight: 500 }}>{holding.symbol}</span>
+          <span className="tradeTable__marketBadge">{badge}</span>
+        </span>
+        <span
+          style={{
+            color: "var(--text-tertiary)",
+            fontSize: "var(--text-xs)",
+            fontFamily: "var(--font-mono)",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {sub}
         </span>
         <span className="holdings__position">{position}</span>
       </div>

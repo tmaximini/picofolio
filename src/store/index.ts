@@ -447,6 +447,7 @@ function buildIbkrHoldings(accountId: string, positions: ParsedPosition[]): Hold
         ? { lastPriceCents: p.markPriceCents }
         : {}),
       ...(p.currency ? { currency: p.currency } : {}),
+      ...(p.multiplier != null ? { multiplier: p.multiplier } : {}),
       source: "ibkr" as const,
     }));
 }

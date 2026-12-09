@@ -60,6 +60,9 @@ export type Trade = {
   source?: "demo" | "manual" | "ibkr";
   /** ISO 4217 currency of the executions' prices. Absent = USD. */
   currency?: string;
+  /** Contract multiplier (e.g. 50 for ES, 20 for NQ, 5 for MES, 100 for US options).
+   *  Absent = derived from symbol (100 for OCC options, 1 otherwise). */
+  multiplier?: number;
 };
 
 export type TradeSetup = {
