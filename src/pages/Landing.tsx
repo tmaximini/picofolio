@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, ArrowUpRight, Github } from "lucide-react";
 import { BrandMark, Kbd } from "@/components/primitives";
@@ -33,8 +33,8 @@ const NAV_LINKS = [
 ];
 
 const HEADLINE: { text: string; em?: boolean }[][] = [
-  [{ text: "Your" }, { text: "portfolio," }],
-  [{ text: "in" }, { text: "a" }, { text: "better" }, { text: "light.", em: true }],
+  [{ text: "One" }, { text: "quiet" }, { text: "ledger" }, { text: "for" }],
+  [{ text: "what" }, { text: "you" }, { text: "trade" }, { text: "and" }, { text: "hold.", em: true }],
 ];
 
 const FACTS = [
@@ -84,17 +84,16 @@ const FAQ_JSONLD = JSON.stringify({
 }).replace(/</g, "\\u003c");
 
 const SPECS: { k: string; v: string }[] = [
-  { k: "Broker sync", v: "Interactive Brokers (Flex Query) — more to come" },
-  { k: "Manual entry", v: "Any stock, ETF or option, any broker" },
-  { k: "Accounts", v: "1 trading + N long-term, one switcher" },
-  { k: "Positions", v: "Stocks, ETFs and options, multi-exchange" },
-  { k: "Option spreads", v: "Verticals, iron condors, straddles, calendars — grouped as one trade" },
-  { k: "Currencies", v: "Native prices, daily FX into your base" },
-  { k: "Option marks", v: "MarketData.app, bring your own key" },
-  { k: "Journal", v: "Setups, tags and notes per trade or day" },
-  { k: "Review", v: "Tag mistakes and habits, see what each one costs" },
-  { k: "Storage", v: "Browser local storage, snapshot per sync" },
-  { k: "Numerals", v: "Tabular, monospaced, right-aligned — always" },
+  { k: "Broker sync", v: "Interactive Brokers (Flex Query)" },
+  { k: "Manual entry", v: "Any stock, ETF, or option from any broker" },
+  { k: "Accounts", v: "One trading book plus N long-term accounts, one switcher" },
+  { k: "Positions", v: "Stocks, ETFs, and options across major exchanges" },
+  { k: "Option spreads", v: "Verticals, iron condors, straddles, and calendars grouped as one trade" },
+  { k: "Currencies", v: "Native listing prices converted at daily FX into your base" },
+  { k: "Option marks", v: "Live option quotes via MarketData.app (bring your own key)" },
+  { k: "Journal", v: "Setups, tags, and notes per trade or session" },
+  { k: "Review", v: "Tag mistakes and habits to see what each one costs" },
+  { k: "Storage", v: "Browser local storage with snapshots on each sync" },
 ];
 
 type LandingProps = {
@@ -166,7 +165,7 @@ export function Landing({ mode }: LandingProps) {
   const primaryCtas = firstRun ? (
     <>
       <button type="button" className="lcta lcta--primary" onClick={startWithDemo}>
-        <span>Explore the demo</span>
+        <span>Try live demo</span>
         <Kbd>D</Kbd>
       </button>
       <button type="button" className="lcta" onClick={startEmpty}>
@@ -181,12 +180,8 @@ export function Landing({ mode }: LandingProps) {
     </button>
   );
 
-  let word = 0;
-
   return (
     <div className="landing">
-      <div className="landing__grain" aria-hidden />
-
       <header className={scrolled ? "lnav lnav--scrolled" : "lnav"}>
         <a className="lnav__brand" href="#top" onClick={scrollTo} aria-label="Picofolio — back to top">
           <BrandMark size={26} />
@@ -208,7 +203,7 @@ export function Landing({ mode }: LandingProps) {
             className="lnav__cta"
             onClick={firstRun ? startWithDemo : backToApp}
           >
-            {firstRun ? "Open demo" : "Back to app"}
+            {firstRun ? "Try demo" : "Back to app"}
             <ArrowRight size={14} strokeWidth={1.75} />
           </button>
         </div>
@@ -217,50 +212,43 @@ export function Landing({ mode }: LandingProps) {
       <main>
         {/* ---------------- HERO ---------------- */}
         <section className="hero" id="top">
-          <div className="hero__beam" aria-hidden />
-
           <div className="hero__copy">
             <p className="hero__kicker">
-              <span className="hero__kickerDot" />
-              Portfolio tracker &amp; trading journal
-              <span className="hero__kickerSep" />
-              <span className="num">Local-first</span>
+              Interactive Brokers · Local-first · Open source
             </p>
 
             <h1 className="hero__title">
               {HEADLINE.map((line, li) => (
                 <span className="hero__line" key={li}>
-                  {line.map((w) => {
-                    const i = word++;
-                    return (
-                      <span className="hero__wordMask" key={i}>
-                        <span
-                          className={w.em ? "hero__word hero__word--em" : "hero__word"}
-                          style={{ "--w": i } as CSSProperties}
-                        >
-                          {w.text}
-                        </span>
-                      </span>
-                    );
-                  })}
+                  {line.map((w, wi) => (
+                    <span key={wi} className={w.em ? "hero__word hero__word--em" : "hero__word"}>
+                      {w.text}
+                      {wi < line.length - 1 ? " " : ""}
+                    </span>
+                  ))}
                 </span>
               ))}
             </h1>
 
             <p className="hero__sub">
-              One calm, keyboard-driven view of everything you own and trade —
-              a journal for the trading book, allocation for the long-term one.
-              Syncs automatically with Interactive Brokers. No sign-up, no
-              cloud, just your numbers, set properly.
+              Keep your active trading journal and long-term holdings in one fast,
+              keyboard-driven desk. Syncs read-only with Interactive Brokers, groups
+              multi-leg option spreads automatically, and stores everything locally in
+              your browser.
             </p>
 
             <div className="hero__ctas">
               {primaryCtas}
               <a className="lcta lcta--link" href={REPO} target="_blank" rel="noopener noreferrer">
-                <span>Read the source</span>
+                <span>Source on GitHub</span>
                 <ArrowUpRight size={14} strokeWidth={1.75} />
               </a>
             </div>
+            {firstRun && (
+              <p className="hero__note">
+                No sign-up required. Demo opens immediately with sample accounts and trades.
+              </p>
+            )}
           </div>
 
           <div className="hero__window">
@@ -272,16 +260,15 @@ export function Landing({ mode }: LandingProps) {
         <section className="lsec" id="journal">
           <div className="lsec__intro">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">01</span> Two books, one ledger
+              Two books
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Trade the week. <em>Hold the decade.</em>
+              Keep the trading sleeve separate from the long-term book.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              Most investors run two strategies at once. Picofolio
-              keeps them apart where it matters — a journal for the trading
-              sleeve, an allocation view for the long-term book — and adds them
-              up where it counts.
+              Switch between your trading account, long-term holdings, and combined net
+              worth in one click. Weekly realized P&amp;L stays in the journal while
+              weights and allocation stay on the long-term book.
             </Reveal>
           </div>
 
@@ -294,8 +281,8 @@ export function Landing({ mode }: LandingProps) {
               </div>
               <WeeklyBars />
               <p className="book__caption">
-                Weekly realized P&amp;L, rolling. Every fill tagged with the
-                setup that earned it — or cost it.
+                Rolling weekly realized P&amp;L with every fill tagged to the setup
+                behind it.
               </p>
             </Reveal>
             <Reveal className="book" delay={2}>
@@ -306,8 +293,8 @@ export function Landing({ mode }: LandingProps) {
               </div>
               <AllocationDemo />
               <p className="book__caption">
-                Weights by symbol and sector, with weekly, month-to-date and
-                year-to-date deltas on the combined value.
+                Allocation by symbol and sector with weekly, month-to-date, and
+                year-to-date deltas across accounts.
               </p>
             </Reveal>
           </div>
@@ -317,18 +304,17 @@ export function Landing({ mode }: LandingProps) {
         <section className="lsec lsec--split" id="calendar">
           <div className="lsec__intro">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">02</span> The P&amp;L calendar
+              Daily P&amp;L
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Every session, <em>accounted for.</em>
+              Every session on one calendar.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              Realized profit and loss, laid out by day. Streaks, slumps and
-              that one Thursday you'd rather forget — legible at a glance, in
-              muted sage and terracotta instead of casino green.
+              Realized profit and loss laid out by trading day, so winning streaks,
+              drawdowns, and tilt sessions stand out immediately.
             </Reveal>
           </div>
-          <Reveal className="lsec__stage" delay={2}>
+          <Reveal className="lsec__stage" delay={1}>
             <PnlCalendar />
           </Reveal>
         </section>
@@ -337,19 +323,19 @@ export function Landing({ mode }: LandingProps) {
         <section className="lsec" id="review">
           <div className="lsec__intro">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">03</span> Trade review
+              Trade review
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Learn what your <em>mistakes cost.</em>
+              Tag your habits and see what each mistake actually costs.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              Step through every closed trade and tag what really happened — FOMO entry,
-              missed stop, disciplined exit. Picofolio adds it up: which habits lose you
-              money, which ones pay, and how your win rate changes when you break your own
-              rules.
+              Walk through closed trades from the keyboard, mark what went right or
+              wrong, and compare your win rate on clean setups against rule breaks.
+              Multi-leg IBKR option spreads group into one trade so an expired bull call
+              spread never shows up as a phantom short-leg win.
             </Reveal>
           </div>
-          <Reveal className="lsec__stage lsec__stage--wide" delay={2}>
+          <Reveal className="lsec__stage lsec__stage--wide" delay={1}>
             <ReviewDemo />
           </Reveal>
         </section>
@@ -358,21 +344,22 @@ export function Landing({ mode }: LandingProps) {
         <section className="lsec lsec--split lsec--flip" id="keys">
           <div className="lsec__intro">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">04</span> Keyboard first
+              Keyboard
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Your hands never <em>leave the keys.</em>
+              Built to run from the keyboard.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              Every action has a shortcut. <span className="num">⌘K</span> finds
-              any symbol, page or action;{" "}
-              <span className="nowrap"><span className="num">g</span>-chords</span> jump between views the way Linear taught you. The mouse is optional.
+              Press <span className="num">⌘K</span> to jump to any symbol, note, or
+              action, or use two-key{" "}
+              <span className="nowrap"><span className="num">g</span> chords</span> to
+              move between views without reaching for the mouse.
             </Reveal>
-            <Reveal delay={3}>
+            <Reveal delay={2}>
               <KeysDemo />
             </Reveal>
           </div>
-          <Reveal className="lsec__stage" delay={2}>
+          <Reveal className="lsec__stage" delay={1}>
             <PaletteDemo />
           </Reveal>
         </section>
@@ -381,80 +368,78 @@ export function Landing({ mode }: LandingProps) {
         <section className="lsec" id="privacy">
           <div className="lsec__intro lsec__intro--center">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">05</span> Local-first
+              Local-first
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Your keys. <em>Your machine.</em>
+              Your credentials never touch a database.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              There's no Picofolio account, because there's no Picofolio server
-              holding your data. Enter positions by hand or bring your own broker
-              token; positions, fills and notes live in your browser — and leave
-              with you.
+              Positions, fills, notes, and IBKR tokens stay in your browser&apos;s local
+              storage. A stateless relay forwards broker and quote requests only because
+              browsers block direct CORS calls, and stores nothing.
             </Reveal>
           </div>
-          <Reveal delay={2}>
+          <Reveal delay={1}>
             <DataFlow />
           </Reveal>
-          <ul className="facts">
-            {FACTS.map((f, i) => (
-              <Reveal as="li" className="fact" key={f.k} delay={i}>
+          <Reveal as="ul" className="facts" delay={1}>
+            {FACTS.map((f) => (
+              <li className="fact" key={f.k}>
                 <span className="fact__k">{f.k}</span>
                 <span className="fact__v">{f.v}</span>
-              </Reveal>
+              </li>
             ))}
-          </ul>
+          </Reveal>
         </section>
 
         {/* ---------------- SPEC SHEET ---------------- */}
         <section className="lsec lsec--split">
           <div className="lsec__intro">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">06</span> What's inside
+              Specifications
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Focus on what's <em>essential.</em>
+              What ships in the box.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              Fewer features, each done properly. What's in the
-              box — and just as deliberately, what isn't: no news feed, no
-              social, no AI, no crypto-green.
+              A focused portfolio and journal tool without news feeds, social streams,
+              or AI commentary bolted on.
             </Reveal>
           </div>
-          <dl className="spec">
-            {SPECS.map((s, i) => (
-              <Reveal className="spec__row" key={s.k} delay={i * 0.5}>
+          <Reveal as="dl" className="spec" delay={1}>
+            {SPECS.map((s) => (
+              <div className="spec__row" key={s.k}>
                 <dt>{s.k}</dt>
                 <dd className="num">{s.v}</dd>
-              </Reveal>
+              </div>
             ))}
-          </dl>
+          </Reveal>
         </section>
 
         {/* ---------------- FAQ ---------------- */}
         <section className="lsec lsec--split lsec--top" id="faq">
           <div className="lsec__intro">
             <Reveal as="p" className="lsec__eyebrow">
-              <span className="num">07</span> Questions
+              FAQ
             </Reveal>
             <Reveal as="h2" className="lsec__title" delay={1}>
-              Asked, <em>answered.</em>
+              Common questions.
             </Reveal>
             <Reveal as="p" className="lsec__lede" delay={2}>
-              Anything else? Open an issue on GitHub — it's the whole support desk.
+              Anything missing? Open an issue on GitHub.
             </Reveal>
           </div>
-          <div className="faq">
-            {FAQ.map((f, i) => (
-              <Reveal as="details" className="faq__item" key={f.q} delay={i * 0.5}>
+          <Reveal className="faq" delay={1}>
+            {FAQ.map((f) => (
+              <details className="faq__item" key={f.q}>
                 <summary className="faq__q">
                   <span>{f.q}</span>
                   <i className="faq__icon" aria-hidden />
                 </summary>
                 <p className="faq__a">{f.a}</p>
-              </Reveal>
+              </details>
             ))}
-          </div>
+          </Reveal>
           <script
             type="application/ld+json"
             // Static, JSON-escaped constant — structured data, never executed.
@@ -470,7 +455,7 @@ export function Landing({ mode }: LandingProps) {
           <Reveal as="h2" className="close__title">
             {firstRun ? (
               <>
-                See your trading <em>for what it is.</em>
+                Try it with sample data, or <em>connect IBKR.</em>
               </>
             ) : (
               <>
@@ -480,17 +465,12 @@ export function Landing({ mode }: LandingProps) {
           </Reveal>
           <Reveal as="p" className="close__sub" delay={1}>
             {firstRun
-              ? "Explore with sample data in seconds, or start empty and connect Interactive Brokers. Your first review might surprise you."
-              : "Everything is where you left it — on this device, and only here."}
+              ? "Open the demo in one click to inspect a multi-account portfolio and trading journal, or start empty with your own Flex Query."
+              : "Everything is where you left it, stored locally on this device."}
           </Reveal>
-          <Reveal className="close__ctas" delay={2}>
+          <Reveal className="close__ctas" delay={1}>
             {primaryCtas}
           </Reveal>
-          {firstRun && (
-            <Reveal as="p" className="close__trust" delay={3}>
-              Free · Open source · No account · Your data stays on your device
-            </Reveal>
-          )}
         </section>
       </main>
 
