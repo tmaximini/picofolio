@@ -25,6 +25,7 @@ import {
   useAccountValueCents,
   useAccountValueSeries,
   useAccounts,
+  useGroupedHoldings,
   useHoldings,
   useRefreshAll,
   useSeedDemoData,
@@ -208,16 +209,13 @@ function InvestingPanel({
   accountId?: string;
   cashCents?: number;
 }) {
-  const holdings = useHoldings();
-  const positions = accountId
-    ? holdings.filter((h) => h.accountId === accountId).length
-    : holdings.length;
+  const positions = useGroupedHoldings(accountId).length;
 
   return (
     <section>
       <div className="sectionHead">
         <h2 className="sectionTitle">Investing</h2>
-        <Badge>{positions} positions</Badge>
+        <Badge>{positions} {positions === 1 ? "position" : "positions"}</Badge>
       </div>
       {positions === 0 ? (
         <LensEmpty>No positions yet</LensEmpty>

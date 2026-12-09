@@ -6,15 +6,16 @@ import { HoldingFormModal, HoldingsTable } from "@/components/ui";
 import { ALL_ACCOUNTS } from "@/store";
 import {
   useAccountById,
-  useHoldings,
+  useGroupedHoldings,
   useRefreshAll,
   useSelectedAccountId,
 } from "@/store/selectors";
 
 export function Holdings() {
   const scope = useSelectedAccountId();
-  const account = useAccountById(scope === ALL_ACCOUNTS ? undefined : scope);
-  const holdings = useHoldings();
+  const isAll = scope === ALL_ACCOUNTS;
+  const account = useAccountById(isAll ? undefined : scope);
+  const rows = useGroupedHoldings(isAll ? undefined : scope);
   const refreshAll = useRefreshAll();
   const [addOpen, setAddOpen] = useState(false);
 
@@ -22,8 +23,6 @@ export function Holdings() {
     refreshAll();
   }, [refreshAll]);
 
-  const isAll = scope === ALL_ACCOUNTS;
-  const rows = isAll ? holdings : holdings.filter((h) => h.accountId === scope);
   const canAdd = !isAll && account != null;
 
   return (

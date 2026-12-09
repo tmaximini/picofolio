@@ -30,6 +30,8 @@ import {
   portfolioBaseOf,
 } from "@/lib/fx";
 import { contractMultiplier, parseOccSymbol } from "@/lib/optionSymbol";
+import { isMultiLeg } from "@/lib/optionStrategy";
+import { groupOptionHoldings, type HoldingsRowItem } from "@/lib/holdingGroups";
 import { inRange, resolveRange, todayKey, type RangeValue } from "@/lib/dateRange";
 import { computePerformance, type Performance } from "@/lib/performance";
 import { periodReturns, type PeriodReturns } from "@/lib/monthlyReturns";
@@ -159,6 +161,23 @@ export const useHoldingsMetrics = (accountId?: string): HoldingMetrics[] => {
       };
     });
   }, [holdings, accounts, prices, optionPrices, accountId]);
+};
+
+/** Holdings rows with multi-leg option strategies (verticals, condors,
+ *  butterflies, ratios, straddles/strangles, calendars) grouped into single
+ *  rows with their component legs preserved for the expandable accordion. */
+export const useGroupedHoldings = (accountId?: string): HoldingsRowItem[] => {
+  const metrics = useHoldingsMetrics(accountId);
+  const trades = useStore((s) => s.trades);
+  return useMemo(() => {
+    const openMultiLeg = trades.filter(
+      (t) =>
+        (accountId == null || t.accountId === accountId) &&
+        isMultiLeg(t) &&
+        deriveTotals(t).status === "OPEN",
+    );
+    return groupOptionHoldings(metrics, openMultiLeg);
+  }, [metrics, trades, accountId]);
 };
 export const useAccounts = () => useStore((s) => s.accounts);
 export const useAccountById = (id: string | undefined): Account | undefined =>
