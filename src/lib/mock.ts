@@ -36,6 +36,11 @@ export type Account = {
   /** Base/reporting currency for values and P&L. Absent = USD. Auto-set on
    *  first Flex sync (fill-if-unset — a Settings override is never clobbered). */
   baseCurrency?: string;
+  /** Optional `YYYY-MM-DD` start date for performance curves and returns.
+   *  Trims NAV / value series at read time without deleting underlying history
+   *  (useful after a paper account reset or strategy restart). Overrides any
+   *  auto-detected paper reset date. */
+  trackFrom?: string;
 };
 
 /** Which lens an account leads with. Advisory only — see `Account.primaryUse`. */

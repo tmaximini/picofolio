@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useStore } from "./index";
-import { accountValueCentsOf, holdingBasisCents, holdingValueCents } from "./selectors";
+import {
+  accountValueCentsOf,
+  holdingBasisCents,
+  holdingValueCents,
+  resolveEffectiveTrackFrom,
+} from "./selectors";
 import { deriveTotals } from "@/lib/tradeMath";
 import { computePctSeries } from "@/lib/perf";
 import { computePerformance } from "@/lib/performance";
@@ -185,5 +190,86 @@ describe("store & financial integrity", () => {
     expect(notional).toBe(30_050_000); // $300,500 notional
     expect(notional! - basis).toBe(50_000); // +$500 unrealized P&L
     expect(accountValueCentsOf(acct, rows, state.prices, state.optionPrices)).toBe(5_000_000); // $50,000 cash equity
+  });
+
+  it("resolveEffectiveTrackFrom auto-detects resets only on DU paper accounts and respects manual trackFrom overrides", () => {
+    const paperConnId = useStore.getState().addIbkrConnection("Paper");
+    const liveConnId = useStore.getState().addIbkrConnection("Live");
+    useStore.setState((s) => ({
+      ibkrConnections: s.ibkrConnections.map((c) =>
+        c.id === paperConnId
+          ? {
+              ...c,
+              lastSummary: { added: 0, skipped: 0, warnings: [], accountIds: ["DU1234567"] },
+            }
+          : {
+              ...c,
+              lastSummary: { added: 0, skipped: 0, warnings: [], accountIds: ["U9876543"] },
+            },
+      ),
+    }));
+
+    const paperId = useStore.getState().addAccount({
+      name: "Paper IBKR",
+      flexConnectionId: paperConnId,
+      source: "ibkr",
+    });
+    const liveId = useStore.getState().addAccount({
+      name: "Live IBKR",
+      flexConnectionId: liveConnId,
+      source: "ibkr",
+    });
+
+    const nav = [
+      { time: "2026-05-01", valueCents: 100_000_000 },
+      { time: "2026-10-27", valueCents: 10_000_000 },
+      { time: "2026-12-09", valueCents: 11_336_424 },
+    ];
+
+    const state = useStore.getState();
+    const paperAcct = state.accounts.find((a) => a.id === paperId)!;
+    const liveAcct = state.accounts.find((a) => a.id === liveId)!;
+
+    // Paper account auto-detects the 1M → 100k reset.
+    expect(resolveEffectiveTrackFrom(paperAcct, nav, [], state.ibkrConnections)).toEqual({
+      date: "2026-10-27",
+      source: "auto-reset",
+    });
+
+    // Live account NEVER auto-trims a large drawdown.
+    expect(resolveEffectiveTrackFrom(liveAcct, nav, [], state.ibkrConnections)).toBeNull();
+
+    // Explicit manual trackFrom wins on both paper (even earlier than reset) and live accounts.
+    useStore.getState().updateAccount(paperId, { trackFrom: "2026-05-01" });
+    useStore.getState().updateAccount(liveId, { trackFrom: "2026-11-01" });
+    const updated = useStore.getState();
+    expect(
+      resolveEffectiveTrackFrom(
+        updated.accounts.find((a) => a.id === paperId)!,
+        nav,
+        [],
+        updated.ibkrConnections,
+      ),
+    ).toEqual({ date: "2026-05-01", source: "manual" });
+    expect(
+      resolveEffectiveTrackFrom(
+        updated.accounts.find((a) => a.id === liveId)!,
+        nav,
+        [],
+        updated.ibkrConnections,
+      ),
+    ).toEqual({ date: "2026-11-01", source: "manual" });
+
+    // Clearing trackFrom restores auto-detection for paper and null for live.
+    useStore.getState().updateAccount(paperId, { trackFrom: undefined });
+    const cleared = useStore.getState();
+    expect(
+      resolveEffectiveTrackFrom(
+        cleared.accounts.find((a) => a.id === paperId)!,
+        nav,
+        [],
+        cleared.ibkrConnections,
+      ),
+    ).toEqual({ date: "2026-10-27", source: "auto-reset" });
   });
 });

@@ -9,7 +9,13 @@
  */
 
 import { useEffect, useMemo } from "react";
-import { ALL_ACCOUNTS, useStore, type IntradayEntry } from "./index";
+import {
+  ALL_ACCOUNTS,
+  useStore,
+  type CashFlowRecord,
+  type IbkrConnection,
+  type IntradayEntry,
+} from "./index";
 import { intradayCacheKey } from "@/lib/yahoo";
 import type { PricePoint } from "@/lib/priceHistory";
 import type { Account, Holding } from "@/lib/mock";
@@ -27,7 +33,11 @@ import { contractMultiplier, parseOccSymbol } from "@/lib/optionSymbol";
 import { inRange, resolveRange, todayKey, type RangeValue } from "@/lib/dateRange";
 import { computePerformance, type Performance } from "@/lib/performance";
 import { periodReturns, type PeriodReturns } from "@/lib/monthlyReturns";
-import { dailyReturns } from "@/lib/twr";
+import {
+  dailyReturns,
+  detectPaperResetDate,
+  isIbkrPaperAccountId,
+} from "@/lib/twr";
 import { computeReviewInsights, isReviewed, type ReviewInsights } from "@/lib/review";
 import type { PctPoint, PerfRange } from "@/lib/perf";
 
@@ -765,21 +775,90 @@ function accountValueCurve(
   nav: ValuePoint[] | undefined,
   prices: PriceMap,
   optionPrices: PriceMap,
+  trackFrom?: string | null,
 ): ValuePoint[] {
   // Both branches produce a curve in the ACCOUNT's base currency: NAV is
   // broker-reported in base; the reconstruction converts each leg with
   // that day's FX rate.
   if (nav && nav.length >= 2) {
-    return withLiveToday(nav, accountValueCentsOf(account, rows, prices, optionPrices));
+    const trimmed = trackFrom ? nav.filter((p) => p.time >= trackFrom) : nav;
+    if (trimmed.length === 0) return [];
+    return withLiveToday(trimmed, accountValueCentsOf(account, rows, prices, optionPrices));
   }
-  return buildValueSeries(
+  const built = buildValueSeries(
     rows,
     account.cashCents,
     prices,
     optionPrices,
     account.baseCurrency ?? "USD",
   );
+  return trackFrom ? built.filter((p) => p.time >= trackFrom) : built;
 }
+
+export type EffectiveTrackFrom = {
+  /** `YYYY-MM-DD` start date applied to this account's performance curve. */
+  date: string;
+  /** Whether the user set it explicitly or it was inferred from an IBKR paper
+   *  account (`DU…`) balance reset. */
+  source: "manual" | "auto-reset";
+};
+
+function isPaperAccount(account: Account, connections: IbkrConnection[]): boolean {
+  if (!account.flexConnectionId) return false;
+  const conn = connections.find((c) => c.id === account.flexConnectionId);
+  const ids = conn?.lastSummary?.accountIds;
+  return Boolean(ids && ids.length > 0 && ids.some(isIbkrPaperAccountId));
+}
+
+/**
+ * Effective start date for an account's performance series.
+ *
+ * Explicit `account.trackFrom` always wins (so users can include or exclude
+ * any window, including pre-reset history). Otherwise, IBKR paper accounts
+ * (`DU…`) automatically start on the latest detected unreported reset date so
+ * resetting a 1M paper balance to 100k doesn't render as a −90% loss. Live
+ * accounts never auto-trim.
+ */
+export function resolveEffectiveTrackFrom(
+  account: Account,
+  nav: ValuePoint[] | undefined,
+  flows: CashFlowRecord[] | undefined,
+  connections: IbkrConnection[],
+): EffectiveTrackFrom | null {
+  if (account.trackFrom) {
+    return { date: account.trackFrom, source: "manual" };
+  }
+  if (nav && nav.length >= 2 && isPaperAccount(account, connections)) {
+    const resetDate = detectPaperResetDate(nav, flows ?? []);
+    if (resetDate) return { date: resetDate, source: "auto-reset" };
+  }
+  return null;
+}
+
+/** Active performance start date (manual or auto-detected paper reset) for an account. */
+export const useAccountTrackFrom = (accountId: string | undefined): EffectiveTrackFrom | null => {
+  const account = useAccountById(accountId);
+  const nav = useStore((s) => (accountId ? s.navHistory[accountId] : undefined));
+  const flows = useStore((s) => (accountId ? s.cashFlows[accountId] : undefined));
+  const connections = useStore((s) => s.ibkrConnections);
+  return useMemo(() => {
+    if (!account) return null;
+    return resolveEffectiveTrackFrom(account, nav, flows, connections);
+  }, [account, nav, flows, connections]);
+};
+
+/** Auto-detected IBKR paper reset date (`YYYY-MM-DD`), independent of any manual override. */
+export const useDetectedPaperResetDate = (accountId: string | undefined): string | null => {
+  const account = useAccountById(accountId);
+  const nav = useStore((s) => (accountId ? s.navHistory[accountId] : undefined));
+  const flows = useStore((s) => (accountId ? s.cashFlows[accountId] : undefined));
+  const connections = useStore((s) => s.ibkrConnections);
+  return useMemo(() => {
+    if (!account || !nav || nav.length < 2) return null;
+    if (!isPaperAccount(account, connections)) return null;
+    return detectPaperResetDate(nav, flows ?? []);
+  }, [account, nav, flows, connections]);
+};
 
 /** Convert a daily value curve between currencies at each day's rate
  *  (carry-forward). null while the FX series is absent (still loading). */
@@ -830,6 +909,8 @@ export const usePortfolioValueSeries = (): ValuePoint[] => {
   const prices = useStore((s) => s.prices);
   const optionPrices = useStore((s) => s.optionPrices);
   const navHistory = useStore((s) => s.navHistory);
+  const cashFlows = useStore((s) => s.cashFlows);
+  const connections = useStore((s) => s.ibkrConnections);
   return useMemo(() => {
     const base = portfolioBaseOf(accounts);
     const curves: ValuePoint[][] = [];
@@ -844,18 +925,38 @@ export const usePortfolioValueSeries = (): ValuePoint[] => {
       );
     for (const account of accounts) {
       const rows = holdings.filter((h) => h.accountId === account.id);
-      if (rows.length === 0 && !(navHistory[account.id]?.length)) {
+      const nav = navHistory[account.id];
+      if (rows.length === 0 && !(nav?.length)) {
         flatCents += flatCash(account); // cash-only account, no curve to draw
         continue;
       }
+      const trackFrom = resolveEffectiveTrackFrom(
+        account,
+        nav,
+        cashFlows[account.id],
+        connections,
+      )?.date;
       const curve = accountValueCurve(
         account,
         rows,
-        navHistory[account.id],
+        nav,
         prices,
         optionPrices,
+        trackFrom,
       );
       if (curve.length === 0) {
+        // If a trackFrom date trims away all NAV points, fall back to the
+        // account's current value flat rather than blanking the portfolio.
+        if ((nav?.length ?? 0) >= 2) {
+          const v = accountValueCentsOf(account, rows, prices, optionPrices);
+          if (v != null) {
+            flatCents += convertCents(
+              v,
+              latestFxRate(account.baseCurrency ?? "USD", base, prices) ?? 1,
+            );
+          }
+          continue;
+        }
         // No drawable curve: with holdings that means prices are still
         // loading — wait. Without holdings (e.g. a one-point NAV record)
         // the account just contributes its cash flat.
@@ -870,7 +971,7 @@ export const usePortfolioValueSeries = (): ValuePoint[] => {
       curves.push(converted);
     }
     return sumValueCurves(curves, flatCents);
-  }, [holdings, accounts, prices, optionPrices, navHistory]);
+  }, [holdings, accounts, prices, optionPrices, navHistory, cashFlows, connections]);
 };
 
 /** Daily value series for a single account (its holdings + its cash). */
@@ -880,12 +981,15 @@ export const useAccountValueSeries = (accountId: string): ValuePoint[] => {
   const prices = useStore((s) => s.prices);
   const optionPrices = useStore((s) => s.optionPrices);
   const nav = useStore((s) => s.navHistory[accountId]);
+  const flows = useStore((s) => s.cashFlows[accountId]);
+  const connections = useStore((s) => s.ibkrConnections);
   return useMemo(() => {
     const account = accounts.find((a) => a.id === accountId);
     if (!account) return [];
     const rows = holdings.filter((h) => h.accountId === accountId);
-    return accountValueCurve(account, rows, nav, prices, optionPrices);
-  }, [holdings, accounts, nav, prices, optionPrices, accountId]);
+    const trackFrom = resolveEffectiveTrackFrom(account, nav, flows, connections)?.date;
+    return accountValueCurve(account, rows, nav, prices, optionPrices, trackFrom);
+  }, [holdings, accounts, nav, flows, connections, prices, optionPrices, accountId]);
 };
 
 // ---------- intraday value reconstruction (short ranges) ----------
@@ -1403,24 +1507,30 @@ export const useScopeCashFlows = (
   const navHistory = useStore((s) => s.navHistory);
   const accounts = useStore((s) => s.accounts);
   const prices = useStore((s) => s.prices);
+  const connections = useStore((s) => s.ibkrConnections);
   return useMemo(() => {
     const scoped = scope === ALL_ACCOUNTS ? accounts : accounts.filter((a) => a.id === scope);
     const base = scope === ALL_ACCOUNTS ? portfolioBaseOf(accounts) : null;
     let known = true;
     const flows: ValuePoint[] = [];
     for (const a of scoped) {
-      const hasNav = (navHistory[a.id]?.length ?? 0) >= 2;
+      const nav = navHistory[a.id];
+      const hasNav = (nav?.length ?? 0) >= 2;
       const rec = cashFlows[a.id];
       if (hasNav && rec == null) known = false;
       if (!rec?.length) continue;
-      const pts = rec.map((f) => ({ time: f.time, valueCents: f.valueCents }));
+      const start = resolveEffectiveTrackFrom(a, nav, rec, connections)?.date;
+      // Flows on or before the effective start date are already reflected in
+      // that day's NAV — exclude them so they can't skew a combined portfolio.
+      const active = start ? rec.filter((f) => f.time > start) : rec;
+      const pts = active.map((f) => ({ time: f.time, valueCents: f.valueCents }));
       // Portfolio scope sums across bases — convert at each flow's day rate.
       const converted = base ? convertCurve(pts, a.baseCurrency ?? "USD", base, prices) : pts;
       if (converted) flows.push(...converted);
       else known = false;
     }
     return { flows, known };
-  }, [cashFlows, navHistory, accounts, prices, scope]);
+  }, [cashFlows, navHistory, accounts, prices, connections, scope]);
 };
 
 /** Daily value series for a scope: the whole portfolio or one account. */

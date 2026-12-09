@@ -71,3 +71,63 @@ export function growthIndex(series: ValuePoint[], flows: CashFlow[] = []): { tim
   }
   return out;
 }
+
+/**
+ * Thresholds for spotting an unreported balance reset on an IBKR paper
+ * account (DU…): IBKR's "Reset Paper Trading Account" rewrites the NAV
+ * straight from e.g. 1M → 100k without emitting a CashTransaction row.
+ *
+ * Strictly for paper accounts — never call this on live accounts where an
+ * extreme move could be real.
+ */
+const PAPER_RESET_DROP_RATIO = 0.35; // ≥65% unexplained one-day drop (e.g. 1M → 100k)
+const PAPER_RESET_JUMP_RATIO = 2.5; // ≥+150% unexplained one-day jump (e.g. 100k → 1M)
+
+/** True when an IBKR account ID belongs to a paper account (DU/DF/DI prefix). */
+export function isIbkrPaperAccountId(accountId: string): boolean {
+  return /^D[UFI]\d/i.test(accountId.trim());
+}
+
+/**
+ * Latest `YYYY-MM-DD` date in a paper account's NAV series where value jumped
+ * or collapsed past the reset thresholds without a matching cash flow.
+ * Returns null when no reset is detected.
+ */
+export function detectPaperResetDate(
+  series: ValuePoint[],
+  flows: CashFlow[] = [],
+): string | null {
+  const firstPos = series.findIndex((p) => p.valueCents > 0);
+  if (firstPos === -1) return null;
+  const pts = series.slice(firstPos);
+  if (pts.length < 2) return null;
+
+  const sortedFlows = [...flows].sort((a, b) => a.time.localeCompare(b.time));
+  let f = 0;
+  while (f < sortedFlows.length && sortedFlows[f]!.time <= pts[0]!.time) f++;
+
+  let lastPos = pts[0]!;
+  let flowSinceLastPos = 0;
+  let resetDate: string | null = null;
+
+  for (let i = 1; i < pts.length; i++) {
+    const cur = pts[i]!;
+    while (f < sortedFlows.length && sortedFlows[f]!.time <= cur.time) {
+      flowSinceLastPos += sortedFlows[f]!.valueCents;
+      f++;
+    }
+    if (cur.valueCents <= 0) continue;
+
+    const expected = lastPos.valueCents + flowSinceLastPos;
+    if (expected > 0) {
+      const ratio = cur.valueCents / expected;
+      if (ratio <= PAPER_RESET_DROP_RATIO || ratio >= PAPER_RESET_JUMP_RATIO) {
+        resetDate = cur.time;
+      }
+    }
+    lastPos = cur;
+    flowSinceLastPos = 0;
+  }
+
+  return resetDate;
+}

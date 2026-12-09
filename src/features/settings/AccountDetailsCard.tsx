@@ -1,8 +1,9 @@
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/primitives";
+import { formatSpan } from "@/lib/dateRange";
 import { formatMoney } from "@/lib/money";
 import type { Account } from "@/lib/mock";
-import { useIbkrConnections } from "@/store/selectors";
+import { useAccountTrackFrom, useIbkrConnections } from "@/store/selectors";
 
 const USE_LABEL = { trading: "Trading", investing: "Investing", mixed: "Mixed" } as const;
 
@@ -10,6 +11,7 @@ const USE_LABEL = { trading: "Trading", investing: "Investing", mixed: "Mixed" }
  *  returns. Editing happens in the account modal (one place to change them). */
 export function AccountDetailsCard({ account, onEdit }: { account: Account; onEdit: () => void }) {
   const connections = useIbkrConnections();
+  const trackFrom = useAccountTrackFrom(account.id);
   const conn = connections.find((c) => c.id === account.flexConnectionId);
   const base = account.baseCurrency ?? "USD";
   const ibkrIds = conn?.lastSummary?.accountIds ?? [];
@@ -50,6 +52,12 @@ export function AccountDetailsCard({ account, onEdit }: { account: Account; onEd
           <dt>Primary use</dt>
           <dd>{USE_LABEL[account.primaryUse ?? "mixed"]}</dd>
         </div>
+        {trackFrom && (
+          <div>
+            <dt>{trackFrom.source === "auto-reset" ? "Tracked from (reset)" : "Tracked from"}</dt>
+            <dd className="mono">{formatSpan({ fromKey: trackFrom.date, toKey: trackFrom.date })}</dd>
+          </div>
+        )}
       </dl>
     </section>
   );
