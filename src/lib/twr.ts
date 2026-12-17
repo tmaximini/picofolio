@@ -83,9 +83,9 @@ export function growthIndex(series: ValuePoint[], flows: CashFlow[] = []): { tim
 const PAPER_RESET_DROP_RATIO = 0.35; // ≥65% unexplained one-day drop (e.g. 1M → 100k)
 const PAPER_RESET_JUMP_RATIO = 2.5; // ≥+150% unexplained one-day jump (e.g. 100k → 1M)
 
-/** True when an IBKR account ID belongs to a paper account (DU/DF/DI prefix). */
+/** True when an IBKR account ID belongs to a paper account (DU/DUP/DF/DI prefix). */
 export function isIbkrPaperAccountId(accountId: string): boolean {
-  return /^D[UFI]\d/i.test(accountId.trim());
+  return /^D[UFI][A-Z]?\d/i.test(accountId.trim());
 }
 
 /**
