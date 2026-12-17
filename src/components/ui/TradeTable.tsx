@@ -36,6 +36,13 @@ const MARKET_BADGE: Partial<Record<Market, string>> = {
   FOREX: "FX",
 };
 
+/** Signed quantity for display & sorting: single-leg shorts read `-30` so they
+ *  stand apart from longs; multi-leg spreads keep their positive spread count. */
+function signedTradeQty(trade: Trade): number {
+  const qty = tradeQty(trade);
+  return !isMultiLeg(trade) && trade.side === "SHORT" ? -qty : qty;
+}
+
 export function TradeTable({ trades, onRowClick, accountNameById }: TradeTableProps) {
   const showAccount = accountNameById != null;
 
@@ -61,7 +68,7 @@ export function TradeTable({ trades, onRowClick, accountNameById }: TradeTablePr
       {
         id: "qty",
         header: "Qty",
-        accessorFn: (t) => tradeQty(t),
+        accessorFn: (t) => signedTradeQty(t),
         ...rNum,
       },
       { id: "entry", header: "Entry", ...num },
@@ -118,7 +125,7 @@ function TradeRow({
     ? new Date(date).toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" })
     : "—";
 
-  const qty = tradeQty(trade);
+  const qty = signedTradeQty(trade);
 
   // ---- Unrealized P/L for OPEN stock trades ----
   // Options/futures/forex don't have a Yahoo price source, so we leave those
@@ -297,6 +304,11 @@ function SymbolCell({
           {badgeLabel && badgeVariant && (
             <span className={`tradeTable__marketBadge tradeTable__marketBadge--${badgeVariant}`}>
               {badgeLabel}
+            </span>
+          )}
+          {!multi && trade.side === "SHORT" && (
+            <span className="tradeTable__marketBadge tradeTable__marketBadge--short">
+              SHORT
             </span>
           )}
           {trade.tags.length > 0 && <Tag size={11} strokeWidth={1.75} />}

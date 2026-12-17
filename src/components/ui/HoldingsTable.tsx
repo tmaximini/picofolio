@@ -315,6 +315,10 @@ function HoldingRow({
  *  `position` ("150 × $95.80") is a phone-only line that stands in for the
  *  Qty / Price columns hidden at narrow widths. */
 function HoldingSymbolCell({ holding, position }: { holding: Holding; position: string }) {
+  const isShort = holding.qty < 0;
+  const shortBadge = isShort ? (
+    <span className="tradeTable__marketBadge tradeTable__marketBadge--short">SHORT</span>
+  ) : null;
   const opt = parseOccSymbol(holding.symbol);
   if (opt) {
     return (
@@ -328,6 +332,7 @@ function HoldingSymbolCell({ holding, position }: { holding: Holding; position: 
           >
             {opt.type}
           </span>
+          {shortBadge}
         </span>
         <span
           style={{
@@ -359,6 +364,7 @@ function HoldingSymbolCell({ holding, position }: { holding: Holding; position: 
         <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
           <span style={{ fontWeight: 500 }}>{holding.symbol}</span>
           <span className="tradeTable__marketBadge">{badge}</span>
+          {shortBadge}
         </span>
         <span
           style={{
@@ -375,8 +381,11 @@ function HoldingSymbolCell({ holding, position }: { holding: Holding; position: 
     );
   }
   return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
-      <span style={{ fontWeight: 500 }}>{holding.symbol}</span>
+    <div style={{ display: "flex", flexDirection: "column", gap: isShort ? 1 : 0 }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
+        <span style={{ fontWeight: 500 }}>{holding.symbol}</span>
+        {shortBadge}
+      </span>
       <span className="holdings__name" style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
         {holding.name}
       </span>
