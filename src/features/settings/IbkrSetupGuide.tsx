@@ -15,10 +15,11 @@ export const SECTION_PURPOSE: Record<FlexSectionLabel, string> = {
 };
 
 /** Prompt for IBKR's "Configure Flex with AI" — its box caps input at 200
- *  chars (this is exactly 200). Without the Trades emphasis the AI picks a
- *  field subset that omits Trade ID; longer phrasings time out. */
-export const FLEX_AI_PROMPT = `Activity Flex Query, XML format, period Last 365 Calendar Days, all fields from: ${FLEX_SECTIONS.map(
-  (s) => (s.label === "Trades" ? "Trades (all fields selected!)" : s.label),
+ *  chars. Asking for "all fields" across all six sections makes IBKR's AI
+ *  enumerate ~350+ fields and time out; omitting a name lets it invent one
+ *  with punctuation that fails on save (`NAME_INVALID_CHARS`). */
+export const FLEX_AI_PROMPT = `Activity Flex Query named picofolio, XML, Last 365 Calendar Days: ${FLEX_SECTIONS.map(
+  (s) => (s.label === "Trades" ? "Trades (with Trade ID)" : s.label),
 ).join(", ")}`;
 
 /** Step-by-step: IBKR's AI query builder first, manual setup tucked below. */
@@ -55,7 +56,8 @@ export function IbkrSetupGuide() {
           <FlexAiPrompt />
           <p className="ibkrGuide__hint">
             Before saving, open <strong>Trades</strong> and verify <strong>Execution</strong> and
-            all fields are ticked — IBKR's AI occasionally picks only a few.
+            all fields are ticked (IBKR's AI occasionally picks only a subset), and make sure the
+            query name has only letters/numbers (e.g. <code>picofolio</code>).
           </p>
         </Step>
 

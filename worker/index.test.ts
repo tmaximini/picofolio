@@ -166,6 +166,42 @@ describe("worker proxy", () => {
     expect(second.searchParams.get("t")).toBe("t");
   });
 
+  it("fails over to gdcdyn when ndcdyn returns an Akamai Access Denied 403, and returns 502 if all attempts are blocked", async () => {
+    const akamai = () =>
+      new Response("<!doctype html><html><title>Access Denied</title></html>", {
+        status: 403,
+        headers: { "content-type": "text/html" },
+      });
+
+    // Attempt 1 (ndcdyn) blocked by Akamai → attempt 2 (gdcdyn) succeeds.
+    const f = vi.fn(async (..._args: unknown[]) => new Response("<ok/>", { headers: { "content-type": "text/xml" } }));
+    f.mockResolvedValueOnce(akamai());
+    vi.stubGlobal("fetch", f);
+    const ok = await call("/api/ibkr/flex/FlexStatementService.SendRequest?q=1&v=3", {
+      ...SAME,
+      "X-Flex-Token": "t",
+    });
+    expect(ok.status).toBe(200);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(new URL(String(f.mock.calls[1]![0])).host).toBe("gdcdyn.interactivebrokers.com");
+
+    // All attempts blocked → 502 with X-Proxy-Error: upstream-blocked (not raw 403).
+    const allBlocked = vi.fn(async () => akamai());
+    vi.stubGlobal("fetch", allBlocked);
+    const blocked = await call("/api/ibkr/flex/FlexStatementService.SendRequest?q=1&v=3", {
+      ...SAME,
+      "X-Flex-Token": "t",
+    });
+    expect(blocked.status).toBe(502);
+    expect(blocked.headers.get("x-proxy-error")).toBe("upstream-blocked");
+    expect(allBlocked).toHaveBeenCalledTimes(3);
+
+    // Caller denial is tagged distinctly so the client doesn't confuse the two.
+    const denied = await call("/api/ibkr/flex/FlexStatementService.SendRequest?q=1", {});
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("x-proxy-error")).toBe("caller-forbidden");
+  });
+
   it("gives a clear 502 when every attempt fails, and never retries a real 403", async () => {
     const down = vi.fn(async (..._args: unknown[]) => {
       throw new Error("connect failed");

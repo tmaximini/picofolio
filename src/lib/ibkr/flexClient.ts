@@ -91,7 +91,14 @@ async function httpError(res: Response, label: string): Promise<FlexError> {
     return new FlexError("This tab is running an older version of Picofolio. Reload the page and sync again.", code);
   }
   if (res.status === 403) {
-    return new FlexError("The sync proxy refused this page. Open Picofolio from its own address and try again.", code);
+    const proxyErr = res.headers.get("X-Proxy-Error");
+    if (proxyErr === "caller-forbidden" || body.trim() === "Forbidden") {
+      return new FlexError("The sync proxy refused this page. Open Picofolio from its own address and try again.", code);
+    }
+    return new FlexError(
+      "IBKR's firewall temporarily blocked our sync server (HTTP 403). Try again in a minute, or import a Flex XML file instead.",
+      code,
+    );
   }
   if (res.status === 404) {
     return new FlexError("The sync proxy isn't reachable at this address. If you're running locally, restart the dev server.", code);
@@ -100,6 +107,12 @@ async function httpError(res: Response, label: string): Promise<FlexError> {
     return new FlexError("Too many sync requests. Wait a minute and try again.", code);
   }
   if (res.status >= 500) {
+    if (res.headers.get("X-Proxy-Error") === "upstream-blocked") {
+      return new FlexError(
+        "IBKR's firewall temporarily blocked our sync server. Try again in a minute, or import a Flex XML file instead.",
+        code,
+      );
+    }
     return new FlexError(`IBKR's Flex service didn't respond (${label}, HTTP ${res.status}). Try again in a few minutes.`, code);
   }
   return new FlexError(`Sync request failed (${label}, HTTP ${res.status})${body ? `: ${body}` : ""}`, code);

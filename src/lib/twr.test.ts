@@ -44,8 +44,9 @@ describe("time-weighted returns", () => {
 });
 
 describe("IBKR paper reset detection", () => {
-  it("recognizes paper account IDs (DU/DF/DI) and excludes live accounts", () => {
+  it("recognizes paper account IDs (DU/DUP/DF/DI) and excludes live accounts", () => {
     expect(isIbkrPaperAccountId("DU1234567")).toBe(true);
+    expect(isIbkrPaperAccountId("DUP754183")).toBe(true);
     expect(isIbkrPaperAccountId("du987654")).toBe(true);
     expect(isIbkrPaperAccountId("DF100200")).toBe(true);
     expect(isIbkrPaperAccountId("U1234567")).toBe(false);

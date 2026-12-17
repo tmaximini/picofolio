@@ -53,6 +53,10 @@ type Route = {
   tokenHeader?: { name: string; param: string };
   /** Forward the caller's Authorization header to this upstream only. */
   forwardAuth?: boolean;
+  /** Treat upstream HTTP 403 as transient and fail over to fallback hosts.
+   *  True for IBKR Flex, which reports auth/token errors as HTTP 200 XML —
+   *  any HTTP 403 from IBKR's edge is an Akamai WAF or Cloudflare-egress block. */
+  retryOn403?: boolean;
 };
 
 /** Reject percent-encoded path separators or dot-segments (`%2F`, `%5C`, `%2E`).
@@ -106,6 +110,7 @@ const ROUTES: Route[] = [
     ],
     userAgent: "picofolio/0.1 flex-client",
     tokenHeader: { name: "X-Flex-Token", param: "t" },
+    retryOn403: true,
   },
 ];
 
@@ -159,12 +164,17 @@ function isAppNavigation(request: Request, url: URL): boolean {
   return (request.headers.get("Accept") ?? "").includes("text/html");
 }
 
-function deny(status: number, text: string): Response {
+function deny(
+  status: number,
+  text: string,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(text, {
     status,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       ...API_SECURITY_HEADERS,
+      ...extraHeaders,
     },
   });
 }
@@ -197,12 +207,14 @@ async function readPrefix(res: Response, maxBytes: number): Promise<string> {
   return new TextDecoder().decode(merged);
 }
 
-/** Upstream failures worth another attempt: Cloudflare's own fetch errors
+/** Upstream failures worth another attempt: 5xx, Cloudflare's own fetch errors
  *  (e.g. 1000 "DNS points to prohibited IP", surfaced as a 403 with an
- *  "error code: 10xx" body) and 5xx. */
-async function isTransient(res: Response): Promise<boolean> {
+ *  "error code: 10xx" body), and any 403 on routes that never use HTTP 403
+ *  for API errors (IBKR Flex → Akamai WAF block on a Cloudflare egress IP). */
+async function isTransient(res: Response, retryOn403 = false): Promise<boolean> {
   if (res.status >= 500) return true;
   if (res.status !== 403) return false;
+  if (retryOn403) return true;
   const text = await readPrefix(res, 128);
   return /^error code: 10\d\d/.test(text.trim());
 }
@@ -283,7 +295,7 @@ async function proxy(request: Request, route: Route): Promise<Response> {
         redirect: "manual",
         ...(signal ? { signal } : {}),
       });
-      if (attempt < maxAttempts - 1 && (await isTransient(res))) {
+      if (attempt < maxAttempts - 1 && (await isTransient(res, route.retryOn403))) {
         await discardBody(res);
         continue;
       }
@@ -293,8 +305,16 @@ async function proxy(request: Request, route: Route): Promise<Response> {
       // Network-level failure or timeout — try the next candidate.
     }
   }
-  if (!upstream || (await isTransient(upstream))) {
+  if (!upstream || (await isTransient(upstream, route.retryOn403))) {
+    const blockedByWaf = upstream?.status === 403 && Boolean(route.retryOn403);
     await discardBody(upstream);
+    if (blockedByWaf) {
+      return deny(
+        502,
+        "IBKR's firewall temporarily blocked our sync server — try again in a minute, or import a Flex XML file.",
+        { "X-Proxy-Error": "upstream-blocked" },
+      );
+    }
     return deny(502, "Upstream unreachable from the sync proxy — try again in a minute.");
   }
 
@@ -331,7 +351,9 @@ export default {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return deny(405, "Method not allowed");
       }
-      if (!isAllowedCaller(request, env)) return deny(403, "Forbidden");
+      if (!isAllowedCaller(request, env)) {
+        return deny(403, "Forbidden", { "X-Proxy-Error": "caller-forbidden" });
+      }
       return proxy(request, route);
     }
 
