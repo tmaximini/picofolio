@@ -707,6 +707,11 @@
 .tradeTable__marketBadge--forex {
   color: var(--text-secondary);
 }
+.tradeTable__marketBadge--short {
+  color: var(--loss);
+  background: rgba(229, 116, 107, 0.10);
+  border-color: rgba(229, 116, 107, 0.28);
+}
 .tradeTable__sideArrow--long  { color: var(--gain); }
 .tradeTable__sideArrow--short { color: var(--loss); }
 .tradeTable__status {
