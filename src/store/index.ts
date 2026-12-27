@@ -382,6 +382,10 @@ const EXTRA_STORAGE_KEYS = [
   "picofolio:holdingRange",
 ];
 
+/** localStorage key for persisted Zustand state. Exported so cross-tab sync
+ *  and tests reference the exact same key. */
+export const STORE_STORAGE_KEY = "picofolio:store:v1";
+
 /**
  * Quota-safe localStorage adapter. Price/option caches can grow over months
  * toward the ~5 MB browser quota; if `setItem` throws QuotaExceededError,
@@ -1889,7 +1893,7 @@ export const useStore = create<StoreState>()(
         set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     }),
     {
-      name: "picofolio:store:v1",
+      name: STORE_STORAGE_KEY,
       storage: createJSONStorage(() => safeLocalStorage),
       // Persist trades + setups + price cache + IBKR credentials.
       // Persisting trades is what lets the demo seed stay cleared after a
@@ -2163,3 +2167,29 @@ export const useStore = create<StoreState>()(
     },
   ),
 );
+
+/**
+ * Re-read persisted state from localStorage into this tab without writing back.
+ * Prevents a background tab with stale in-memory credentials or account settings
+ * (`token`, `queryId`, `trackFrom`, …) from overwriting edits made in another tab.
+ */
+export async function rehydrateStoreFromStorage(): Promise<void> {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (localStorage.getItem(STORE_STORAGE_KEY) == null) return;
+  } catch {
+    return;
+  }
+  await useStore.persist.rehydrate();
+}
+
+// Keep multiple open tabs in sync: whenever another tab persists a change to
+// localStorage, rehydrate immediately so this tab never runs auto-sync or
+// writes stale tokens/start-dates back over the newer copy.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === STORE_STORAGE_KEY && e.newValue != null) {
+      void rehydrateStoreFromStorage();
+    }
+  });
+}

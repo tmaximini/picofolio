@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { useStore } from "./index";
+import { STORE_STORAGE_KEY, rehydrateStoreFromStorage, useStore } from "./index";
 import {
   accountValueCentsOf,
   filterTradesSinceTrackFrom,
@@ -306,5 +306,50 @@ describe("store & financial integrity", () => {
       "post-reset-paper",
       "post-manual-live",
     ]);
+  });
+
+  it("rehydrates cross-tab edits from localStorage so another tab never clobbers tokens or trackFrom", async () => {
+    const connId = useStore.getState().addIbkrConnection("Paper");
+    useStore.getState().updateIbkrConnection(connId, { token: "old-token", queryId: "111" });
+    const acctId = useStore.getState().addAccount({
+      name: "Paper",
+      flexConnectionId: connId,
+      source: "ibkr",
+    });
+
+    // Simulate Tab B updating the Flex token, Query ID, and account trackFrom in localStorage.
+    const raw = localStorage.getItem(STORE_STORAGE_KEY)!;
+    const persisted = JSON.parse(raw) as {
+      state: {
+        ibkrConnections: { id: string; token: string; queryId: string }[];
+        accounts: { id: string; trackFrom?: string }[];
+      };
+      version: number;
+    };
+    persisted.state.ibkrConnections = persisted.state.ibkrConnections.map((c) =>
+      c.id === connId ? { ...c, token: "new-token-from-tab-b", queryId: "222" } : c,
+    );
+    persisted.state.accounts = persisted.state.accounts.map((a) =>
+      a.id === acctId ? { ...a, trackFrom: "2026-11-01" } : a,
+    );
+    const updatedRaw = JSON.stringify(persisted);
+    localStorage.setItem(STORE_STORAGE_KEY, updatedRaw);
+
+    // Trigger cross-tab rehydration (same path as the window `storage` listener & visibilitychange).
+    await rehydrateStoreFromStorage();
+
+    expect(useStore.getState().ibkrConnections.find((c) => c.id === connId)).toMatchObject({
+      token: "new-token-from-tab-b",
+      queryId: "222",
+    });
+    expect(useStore.getState().accounts.find((a) => a.id === acctId)?.trackFrom).toBe("2026-11-01");
+
+    // Subsequent writes in Tab A preserve Tab B's token & trackFrom in localStorage.
+    useStore.getState().setSelectedAccount(acctId);
+    const afterWrite = JSON.parse(localStorage.getItem(STORE_STORAGE_KEY)!) as typeof persisted;
+    expect(afterWrite.state.ibkrConnections.find((c) => c.id === connId)?.token).toBe(
+      "new-token-from-tab-b",
+    );
+    expect(afterWrite.state.accounts.find((a) => a.id === acctId)?.trackFrom).toBe("2026-11-01");
   });
 });

@@ -41,7 +41,7 @@ import { NewSetupModal } from "@/features/setups";
 import { NewNoteModal } from "@/features/notes";
 import { useHotkeys } from "@/lib/hotkeys";
 import type { Note } from "@/lib/notes";
-import { ALL_ACCOUNTS } from "@/store";
+import { ALL_ACCOUNTS, rehydrateStoreFromStorage } from "@/store";
 import {
   useIsFirstRun,
   useSelectedAccountId,
@@ -207,7 +207,11 @@ function Workspace() {
   }, [scopedAccountId, syncAll]);
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") void syncAll({ quiet: true });
+      if (document.visibilityState === "visible") {
+        // Pull any edits saved in another tab (Flex tokens, trackFrom, …) before
+        // auto-sync touches the store, even if a frozen tab missed a storage event.
+        void rehydrateStoreFromStorage().then(() => syncAll({ quiet: true }));
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
